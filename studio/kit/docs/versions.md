@@ -61,5 +61,7 @@ Use this table to see if a feature exists on a build. The full list with about 5
 
 ## Other facts
 
+- A script can ask for the version with the global number `VERSION`. It is Garry's own number, **not** the build number of this kit. What is known: add-ons for GMod 11 and 12 ask for at least 31, 34, 126, 129 or 131, and GMod 13 starts at 150. So `if ( VERSION >= 150 ) then` means GMod 13. It is better to ask for the thing itself: `if ( ent.SetWeaponHoldType ) then`. [WIRE]
+- `utilx` is an old name of `util`. Both work up to GMod 12: `utilx.GetPlayerTrace( ply, ply:GetCursorAimVector() )`. [GAME v139, WIRE]
 - v119 (18 Apr 2011) added extra copy protection. The archive says builds from v119 on do not start with today's Steam, and v118 is the last one before it.
 - The archive also offers a stand-alone GMod 12. Its page does not say which build that is.

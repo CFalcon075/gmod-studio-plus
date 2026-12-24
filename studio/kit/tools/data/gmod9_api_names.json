@@ -40,7 +40,7 @@
   "_PrintMessage": "playerid, type, message",
   "_PrintMessageAll": "type, message",
   "_PlayerPreferredModel": "playerid",
-  "_PlayerSilentKill": "playerid, respawn_time, dissolve",
+  "_PlayerSilentKill": "playerid [, respawn_time, dissolve]",
   "_PlayerDetonateTripmines": "playerid",
   "_PlayerHolsterWeapon": "playerid",
   "_PlayerSetFOV": "playerid, fov, time",

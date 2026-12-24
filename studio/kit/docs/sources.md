@@ -6,7 +6,7 @@ Every rule in this kit has a tag that says where it comes from. **Nothing was tr
 
 | Version | Sources | How sure |
 |---|---|---|
-| GMod 9 | Two function references that agree, the game's own helper scripts, six real scripts and gamemodes, the official wiki of 2005–2006 | **Good for functions, weapons and server scripts.** Weak for packing: nobody shows a complete `ModInfo.txt` |
+| GMod 9 | The game's own 104 Lua files and mod folders, two function references that agree, more than 100 other real scripts, the official wiki of 2005–2006 | **Good**, also for packing: six complete `ModInfo.txt` files were read, five of them from the game itself |
 | GMod 10 | Dated changelogs, a function list from v15, tutorials by the game's authors, the old wiki | **Good from v15 on.** v4 to v14 is a guess from v15 and the changelogs |
 | GMod 11 | Dated changelogs, function lists from v33, v37 and v54, the old wiki | **Good** |
 | GMod 12 | The game's own files of v111 and v139, dated changelogs, a function list from v99, the old wiki, 1,210 Toybox scripts | **Best** |
@@ -26,6 +26,7 @@ Every rule in this kit has a tag that says where it comes from. **Nothing was tr
 | TOYBOX | Counts from 1,210 real GMod 12 Toybox scripts | Shows what authors wrote, not that it worked. No scripts are in this kit |
 | CODE12 | 51 of these scripts, read one by one on cl0udb0x.com | Same |
 | HMODS | Real 2012 add-ons: https://github.com/Hurricaaane/gmod-hmods-legacy | Same. No licence, so nothing was copied |
+| WIRE | Wiremod, February 2007 to September 2012: https://github.com/drhax9908/wiremod-svn-archive and the tag `gm12-final` of https://github.com/wiremod/wire. Licence GPLv3 | Very good for what worked in an add-on that everybody used. Only read, nothing copied |
 | L13 | "GMod 13 Complete Change List" (Oct 2012): https://german-hoeffner.net/archive/garrysmod/misc/GMod13CompleteChangeList.pdf and the beta news on gmod.facepunch.com | Very good for "new in 13" and "removed in 13" |
 | N13 | "Updating Scripts From GMod 12 to GMod 13", official wiki, saved copy: https://web.archive.org/web/20240229095349/https://wiki.facepunch.com/gmod/Updating_Scripts_From_GMod_12_to_GMod_13 | Good, but many table cells are empty in the saved copy |
 | F13 | Today's GMod 13 wiki, https://wiki.facepunch.com/gmod/, read through Context7 on 23 December 2026 | Good for the GMod 13 side only |
@@ -69,12 +70,14 @@ The checker found 24 unknown constants in 1,213 Toybox scripts. All of them are 
 |---|---|---|
 | G9DOC | https://gmod9.github.io/lua-docs (https://github.com/gmod9/lua-docs, licence WTFPL) | Good. All 262 functions that start with `_` are also in G9WIKI |
 | G9WIKI | The official wiki of 2005–2006, gmwiki.garry.tv, for example https://web.archive.org/web/20061215201638/http://gmwiki.garry.tv/index.php/Lua. A newer copy: https://github.com/programmer1o1/GMod9-Lua-Docs | Good, written at the time by players and the author |
-| G9LUA | GMod 9's own files from `lua/includes`: https://github.com/razzle64/gmod9-includes | Very good. No licence, so only facts were taken |
-| G9CODE | Real GMod 9 scripts: two versions of Zombie Survival (https://github.com/MOHAA2002/zombiesurvival-v4.5p-2007-fix and the v4.2 one next to it), https://github.com/Brainles5/Gmod9-Climbable-CSS-ladders, three scripts shown on https://gm9.frag-net.com | Shows what people really used. Nothing copied |
+| G9LUA | GMod 9's own files. All Lua files of the 9.0.4b server and the mod folders that come with the game, read one by one through the file lists of https://archive.org/details/garrys-mod-9 and https://archive.org/details/half-life-2-mods_202205. The helper files also stand at https://github.com/razzle64/gmod9-includes | Very good. No licence, so only facts were taken |
+| G9CODE | Real GMod 9 scripts: two versions of Zombie Survival (https://github.com/MOHAA2002/zombiesurvival-v4.5p-2007-fix and the v4.2 one next to it), https://github.com/Brainles5/Gmod9-Climbable-CSS-ladders, three scripts shown on https://gm9.frag-net.com, the roleplay gamemode UCRPM, a weapon pack, a content pack, and 82 files of a big server (NoXiousNet) | Shows what people really used. Nothing copied |
 | GMDE | German forum of the time: https://gmod.de/archive. If it does not answer, there is a saved copy: https://web.archive.org/web/20100205042826/http://gmod.de:80/archive/index.php | Good for how things were installed |
 | L50, L51 | The Lua manuals: https://www.lua.org/manual/5.0/ and https://www.lua.org/manual/5.1/ | Certain |
 
-149 of the 267 GMod 9 functions were seen in real scripts. The "Seen" column in [gmod9-functions.md](gmod9-functions.md) shows which.
+218 of the 267 GMod 9 functions were seen in real scripts. The "Seen" column in [gmod9-functions.md](gmod9-functions.md) shows which.
+
+The checker read 212 real GMod 9 files: 104 of the game itself, 24 of UCRPM, 2 of the weapon pack and 82 of NoXiousNet. It knew every function that really exists. It gave 13 errors for the game's own files, all because an add-on must not replace them, none for UCRPM and the weapon pack, and 5 for NoXiousNet. Three of those 5 are mistakes in the scripts, such as `math.Clamp`, and two are replaced game files.
 
 ## Is the wiki on maurits.tv complete?
 
@@ -97,12 +100,41 @@ So the wiki is nearly complete for **names** on GMod 10 to 12. It is weaker wher
 
 All missing names that could be proven are in the lists in `tools/data/`.
 
-## Places to browse by hand
+## The best places with real old code
+
+**No licence means: read it and learn from it, but do not copy it into your add-on.** GPLv3 code may be copied, but then the whole add-on must be GPLv3 too. "Files can be read one by one" means that archive.org shows the list of a zip file when you put a `/` after its address.
+
+### GMod 9
+
+| Place | Good for | Licence |
+|---|---|---|
+| The game's own Lua files, version 9.0.4b: https://archive.org/details/garrys-mod-9 (the zip of the server). Files can be read one by one | **Look here first.** `lua/weapons/base.lua`, the Counter-Strike weapons, ten gamemodes, and the list of events in `Lua_Help.html` | None stated |
+| NoXiousNet, a big server of 2005 to 2007: https://archive.org/details/gmod-9-noxious. Files can be read one by one | 207 Lua files: large gamemodes, weapons, menus, saving. Some file names are rude, and its own helper classes contain mistakes | None stated |
+| UCRPM 1.05, a roleplay gamemode of 2006: https://archive.org/details/gmod9-ucrpm | A gamemode in several files, with jobs, money and weapons | None stated |
+| Doom 3 and Quake 4 shotguns: https://archive.org/details/d3_q4_weapons | Weapons with own models, reloading and the weapon menu | Ask the author first |
+| Hidden content pack: https://archive.org/details/hidden-content-gmod-9 | A tidy content pack without Lua: `ModInfo.txt` and the prop menus | Belongs to its authors |
+| PropProtector: https://web.archive.org/web/20250308075134/https://gm9.frag-net.com/Archive/lua/zzpropprotector.lua | A server script with chat commands and owners of props | May be used again when the authors are named |
+| GMod 9.1 Gold Beta, December 2005: https://archive.org/details/Garrys_Mod_9_1_Gold_Beta | How GMod 9 turned into 10. It was never finished, so do not write add-ons for it | None stated |
+
+### GMod 10 to 12
+
+| Place | Good for | Licence |
+|---|---|---|
+| Wiremod from its first day, 4 February 2007, to 8 April 2009: https://github.com/drhax9908/wiremod-svn-archive | Entities and tools of GMod 10 and 11. The date of a change tells you which build it was written for | GPLv3 |
+| Wiremod's own store up to 2012: https://svn.code.sf.net/p/wiremod/code/ | Also the time between April and October 2009, which GitHub does not have | GPLv3 |
+| The last Wiremod for GMod 12: https://github.com/wiremod/wire/tree/gm12-final (1 September 2012) | 536 Lua files that ran on GMod 12. The commits after it show, one by one, what GMod 13 changed. Never look at the newest version: that is GMod 13 | GPLv3 |
+| Advanced Duplicator, also with a tag `gm12-final`: https://github.com/wiremod/advduplicator | Copying, saving and pasting | GPLv3 |
+| Stargate pack 1.9 of February 2008: https://archive.org/details/stargate-complete. Files can be read one by one | 159 Lua files with many comments: large entities, effects, sounds. For GMod 10 and 11 | GPLv3. The readme asks not to upload the pack again |
+| PCMod Beta 13 of September 2008: https://archive.org/details/readme_20240314. Not packed, so files can be read one by one | 52 Lua files: computers with screens that players use | None stated |
+| Garry Theft Auto: https://archive.org/details/gmod_gta_09_gamemode | A complete Fretta gamemode | None stated |
+| T-Rex NPC: https://archive.org/details/t-rex-snpc-v-1.1 | A complete scripted NPC. It needs another add-on, SLVBase | None stated |
+| ULX and ULib: https://web.archive.org/web/20070520121801/http://ulyssesmod.net:80/archive/ulx/. A single file to read: https://web.archive.org/web/20101223052324/http://ulyssesmod.net:80/ulx/trunk/lua/ulx/lib.lua | The same admin mod for GMod 9 and for GMod 10 to 12, so you see how its authors rewrote it. The zip files were not opened for this kit | Not clear |
+
+### Places to browse by hand
 
 - https://gmods.org – a read-only copy of garrysmod.org with old add-ons. It refuses automatic tools. **AI agents must not open it, its file host, or a way around the check.** People can.
-- https://gm9.frag-net.com – files for GMod 9. Nothing was downloaded from it.
+- https://gm9.frag-net.com – files for GMod 9. No file package was downloaded from it.
 - https://web.archive.org – look for `gmwiki.garry.tv` (GMod 9), `wiki.garrysmod.com` (10 to 12), `forums.facepunchstudios.com`.
-- https://github.com/wiremod/wire – its history goes back to October 2009, so its first versions are GMod 11 code.
 
 Not used on purpose: lists made after January 2012, because they mix in names of the GMod 13 beta. The cloudbox13 project (AGPL-3.0) was read for facts about what changed in 13. No code was copied from it.
 
@@ -110,7 +142,8 @@ Context7 has the GMod 13 wiki and Lua itself. It has **no library for GMod 9, 10
 
 ## Open questions
 
-- What a complete `ModInfo.txt` for a GMod 9 mod folder looks like. The one in the template is a guess.
+- Which lines of `ModInfo.txt` GMod 9 really needs. All six files that were read have `name`, `version`, `author_name` and `icon`.
+- The 49 GMod 9 functions without a mark in the "Seen" column: no real script was found that uses them.
 - In which build between v38 and v54 the global `IsValid` first appeared.
 - Since which build `ENT.AdminOnly` and `TOOL:DrawToolScreen` work. They are in v111.
 - What `file.CreateDir` can do after v56. The changelog calls it redundant, but v111 and v139 still have it.

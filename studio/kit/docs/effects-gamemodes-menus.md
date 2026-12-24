@@ -49,6 +49,41 @@ gamemodes/<name>/
 
 Damage hook: `GM:EntityTakeDamage( ent, inflictor, attacker, amount, dmginfo )`. GMod 13 has only `( ent, dmginfo )`. [W, CODE12]
 
+### Fretta: teams, classes and rounds ready-made
+
+GMod 11 (at the latest v80) and GMod 12 bring a base for round games, "Fretta". Teams, the menu to choose them, classes, rounds, scores and the vote for the next map are done already. [CL v80, GAME v139]
+
+```lua
+-- gamemode/shared.lua
+GM.Name			= "My Game"
+GM.Author		= "Me"
+DeriveGamemode( "fretta" )
+IncludePlayerClasses()				-- loads and sends gamemode/player_class/*.lua
+
+GM.TeamBased	= true
+GM.GameLength	= 15				-- minutes
+GM.RoundBased	= true
+GM.RoundLength	= 120				-- seconds
+GM.RoundLimit	= 10
+
+-- gamemode/player_class/class_runner.lua
+local CLASS = {}
+CLASS.Base			= "Default"
+CLASS.DisplayName	= "Runner"
+CLASS.WalkSpeed		= 300
+CLASS.RunSpeed		= 500
+
+function CLASS:Loadout( ply )
+	ply:Give( "weapon_crowbar" )
+end
+
+player_class.Register( "Runner", CLASS )
+```
+
+- Make the teams in `GM:CreateTeams()` with `team.SetUp`, `team.SetSpawnPoint` and `team.SetClass( TEAM_RUN, { "Runner" } )`. [GAME v139]
+- Rounds call `GM:CanStartRound( n )`, `GM:OnPreRoundStart( n )`, `GM:OnRoundStart( n )` and `GM:OnRoundEnd( n )`. When you replace one, call the old one too: `self.BaseClass:OnRoundStart( n )`. End a round with `GAMEMODE:RoundEndWithResult( TEAM_RUN )`. [GAME v139]
+- For the vote, `info.txt` needs `"selectable" "1"`, a `"description"` and the maps: `"fretta_maps" { "1" "^mygame_" }`. [GAME v139]
+
 ## Menus (Derma / VGUI)
 
 - Fonts: `surface.CreateFont( "Arial", 24, 700, true, false, "MyFont" )` = font, size, weight, smooth edges, additive, new name. Then optional: shadow, outline, blur. [W]

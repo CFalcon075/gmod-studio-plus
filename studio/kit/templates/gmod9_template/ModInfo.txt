@@ -1,9 +1,8 @@
-// UNVERIFIED: the file name and the keys icon, requires and searchpath are known. The key names of
-// name, author and info are a guess. Best way: copy ModInfo.txt from the game's own folder
-// gmod9\mods\counter-strike and change the texts there. See docs/gmod9.md, "Install".
+// Shows this mod in the mod manager of the main menu. All keys: docs/gmod9.md, "Install".
 "ModInfo"
 {
-	"name"		"GMod 9 Template"
-	"author"	"Your name"
-	"info"		"One weapon and one server script for GMod 9."
+	"name"			"GMod 9 Template"
+	"version"		"1.0"
+	"author_name"	""
+	"description"	"One weapon and one server script for GMod 9."
 }

@@ -24,6 +24,9 @@ The main trap: most tutorials and most AI knowledge describe GMod 13. Look here 
 | `sound.Play( file, pos )` | `WorldSound( file, pos, level, pitch )` | L13, W |
 | `IsValid( ent )` | `ent and ent:IsValid()`, or `ValidEntity( ent )` | L13, W |
 | `render.MaterialOverride( m )` | `SetMaterialOverride( m )`, undo with `0` | W |
+| `numpad.Activate( ply, key )` | `numpad.Activate( ply, nil, { key } )`, `Deactivate` too | GAME v139, WIRE |
+| `sound:ChangeVolume( v, 0 )`, `sound:ChangePitch( p, 0 )` | `ChangeVolume( v )`, `ChangePitch( p )` | WIRE |
+| `vehicle:GetPassenger( 0 )` | `vehicle:GetPassenger()` | WIRE |
 | `material:SetFloat` ... | `material:SetMaterialFloat` ... | L13 |
 | `Mesh()` | `NewMesh()` | L13 |
 | `phys:SetAngles` | `phys:SetAngle` (the old wiki lists both `GetAngle` and `GetAngles`) | W |

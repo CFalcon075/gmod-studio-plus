@@ -73,6 +73,7 @@ class Checker(Report):
         self.not_in_list = self.missing_from_game_list()
         self.defined_globals, self.defined_methods, self.defined_libraries = set(), set(), set()
         self.entity_functions = set()  # function ENT:Name, without the hooks the game calls
+        self.asks_for_wiremod = False
 
     def missing_from_game_list(self):
         """Names that a dated function list from inside the game does not have: {name: build of that list}."""
@@ -136,6 +137,8 @@ class Checker(Report):
                 if not f.is_name(i):
                     continue
                 before, after, name = f.text(i - 1), f.text(i + 1), f.text(i)
+                if name.startswith(("Wire_", "WireLib")) and after not in ("(", ".", ":", "="):  # if ( Wire_CreateInputs ) then
+                    self.asks_for_wiremod = True
                 if name.startswith("AccessorFunc") and after == "(":  # makes SetName and GetName
                     args = f.args(i + 1)
                     made = f.string(args[2][0]) if len(args) > 2 else None
@@ -260,6 +263,9 @@ class Checker(Report):
                 self.add_not_in_list(name, f, line)
             elif name in self.names["seen_in_gmod12"]:
                 self.add_seen_only(name, f, line)
+            elif name.startswith("Wire_"):
+                if not self.asks_for_wiremod:
+                    self.add("WARNING", f, line, f"{name}(): belongs to the add-on Wiremod and is nil without it. Ask first: if ( {name} ) then ... end [WIRE]")
             elif name not in self.old_globals:
                 self.add("WARNING", f, line, f"{name}(): not in the GMod 10-12 function list and not defined in this add-on. Check the spelling, or that it is not a GMod 13 function. [W]")
 
@@ -400,6 +406,8 @@ class Checker(Report):
                 error(i, "PNG and JPG materials are GMod 13 only. Use a .vmt/.vtf material and leave out the file ending. [W]")
             elif call == "Material" and len(args) > 1:
                 error(i, "Material() takes one argument in GMod 10-12. [W]")
+            elif call in ("numpad.Activate", "numpad.Deactivate") and len(args) < 3:
+                error(i, f"{call} takes the key in a table as third value in GMod 10-12: {call}( ply, nil, {{ key }} ). [GAME v139, WIRE]")
             elif call == "hook.Add" and args and f.string(args[0][0]) == "EntityTakeDamage" and len(args) > 2 and f.text(args[2][0]) == "function":
                 self.check_damage_params(f, args[2][0], error)
             elif call in ("timer.Simple", "timer.Create"):
@@ -460,7 +468,7 @@ class Checker(Report):
             hint = " (ModInfo.txt is for GMod 9)" if is_mod_folder(root) else hint
             self.add("ERROR", "info.txt", 0, f"Missing{hint}. Without it GMod 10-12 does not load the add-on. [W]")
         else:
-            self.check_info(info, "info.txt", "AddonInfo")
+            self.check_info(info, "info.txt", "AddonInfo", "W")
         for name, right in {"sounds": "sound", "material": "materials", "model": "models", "map": "maps", "gamemode": "gamemodes"}.items():
             if (root / name).is_dir():
                 self.add("ERROR", name + "/", 0, f"Wrong folder name. It must be '{right}'. [W]")
@@ -491,7 +499,7 @@ class Checker(Report):
 
     def check_gamemode_layout(self, root, prefix, files):
         if (root / "info.txt").is_file():
-            self.check_info(root / "info.txt", prefix + "info.txt", "Gamemode")
+            self.check_info(root / "info.txt", prefix + "info.txt", "Gamemode", "W")
         else:
             self.add("ERROR", prefix + "info.txt", 0, f"Missing. GMod 10-12 gamemodes need info.txt ({root.name}.txt is the GMod 13 name). [W]")
         for name in ("init.lua", "cl_init.lua"):
@@ -499,14 +507,6 @@ class Checker(Report):
                 self.add("ERROR", f"{prefix}gamemode/{name}", 0, "Missing. The game starts the gamemode from this file. [W]")
         for sub, kind in (("weapons", "SWEP"), ("entities", "ENT"), ("effects", "EFFECT")):
             self.check_script_folders(root / "entities" / sub, f"{prefix}entities/{sub}", files, kind)
-
-    def check_info(self, path, shown, root_key):
-        text = re.sub(r"(?m)^\s*//.*$", "", path.read_text(encoding="utf-8-sig", errors="replace"))
-        keys = re.findall(r'"([^"\n]*)"[ \t]+"([^"\n]*)"', text)
-        if not re.match(r'\s*"?' + root_key + r'"?\s*\{.*\}\s*$', text, re.S | re.I) or text.count('"') % 2 or text.count("{") != text.count("}"):
-            self.add("ERROR", shown, 0, f'Not valid. It must look like: "{root_key}" {{ "name" "My name" ... }} [W]')
-        elif not any(k.lower() == "name" and v.strip() for k, v in keys):
-            self.add("ERROR", shown, 0, 'The "name" line is missing or empty. [W]')
 
     def check_script_folders(self, folder, shown, files, kind):
         """Weapon, entity and effect folders."""

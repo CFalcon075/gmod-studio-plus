@@ -2,7 +2,7 @@
 
 Every engine function of GMod 9 that is written down anywhere. For how to use them, read [gmod9.md](gmod9.md) first.
 
-- **Seen** = found in real GMod 9 scripts that were read for this kit (149 of 267). The others are in the old lists only.
+- **Seen** = found in real GMod 9 scripts that were read for this kit (218 of 267). The others are in the old lists only.
 - `[ ]` = may be left out. `playerid` and `entid` are plain numbers. Vectors are made with `vector3( x, y, z )`.
 - Source: [G9DOC], the GMod 9 Lua docs (licence WTFPL), checked against a copy of the old wiki list [G9WIKI]. Both lists have the same functions, except for a few spelling mistakes that are corrected here. See [sources.md](sources.md).
 
@@ -10,8 +10,8 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 
 | Function | What it does | Seen |
 |---|---|---|
-| `_PlayerShowScoreboard( playerid )` | Show the scoreboard to this player. |  |
-| `_PlayerSetSprint( playerid, bool )` | Allow sprinting or not. |  |
+| `_PlayerShowScoreboard( playerid )` | Show the scoreboard to this player. | yes |
+| `_PlayerSetSprint( playerid, bool )` | Allow sprinting or not. | yes |
 | `_PlayerFreeze( playerid, bool )` | Freeze the player, or let go. | yes |
 | `_PlayerGetShootPos( playerid )` | Where the shots of the player start (eye position). | yes |
 | `_PlayerGetShootAng( playerid )` | Direction the player looks, as a forward vector. | yes |
@@ -19,14 +19,14 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_PlayerKill( playerid )` | Kill the player. | yes |
 | `_PlayerGiveAmmo( playerid, amount, ammotype, playsounds )` | Give ammo. `playsounds` is true or false. | yes |
 | `_PlayerRespawn( playerid )` | Spawn the player again. | yes |
-| `_PlayerSetDrawTeamCircle( playerid, bool )` | Draw the team circle or not. |  |
+| `_PlayerSetDrawTeamCircle( playerid, bool )` | Draw the team circle or not. | yes |
 | `_PlayerInfo( playerid, request )` | One fact about a player, see the list below. | yes |
 | `_PlayerChangeTeam( playerid, teamid )` | Change the team. | yes |
 | `_PlayerSetModel( playerid, model )` | Change the model. | yes |
-| `_PlayerGetRandomAllowedModel()` | A random allowed player model. |  |
+| `_PlayerGetRandomAllowedModel()` | A random allowed player model. | yes |
 | `_PlayerSetHealth( playerid, health )` | Set the health. | yes |
 | `_PlayerSetArmor( playerid, armor )` | Set the armor. | yes |
-| `_PlayerSetMaxSpeed( playerid, speed )` | Set the highest speed. |  |
+| `_PlayerSetMaxSpeed( playerid, speed )` | Set the highest speed. | yes |
 | `_PlayerAddScore( playerid, score )` | Add to the score, can be negative. | yes |
 | `_PlayerSetScore( playerid, score )` | Set the score. | yes |
 | `_PlayerAddDeath( playerid, score )` | Add to the deaths, can be negative. | yes |
@@ -34,43 +34,43 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_PlayerGiveSWEP( playerid, script )` | Give a scripted weapon. `script` is the path below `lua/`, such as `"weapons/my_pack/weapon_x.lua"`. | yes |
 | `_PlayerRemoveAllWeapons( playerid )` | Take all weapons away. | yes |
 | `_PlayerRemoveWeapon( playerid, item )` | Take one weapon away. | yes |
-| `_PlayerAllowDecalPaint( playerid )` | Let the player spray again at once. |  |
+| `_PlayerAllowDecalPaint( playerid )` | Let the player spray again at once. | yes |
 | `_PlayerSetDrawViewModel( playerid, bool )` | Show the hands and weapon or not. | yes |
 | `_PlayerSelectWeapon( playerid, item )` | Switch to a weapon. | yes |
-| `_PlayerSetDrawWorldModel( playerid, bool )` | Show the weapon to others or not. |  |
+| `_PlayerSetDrawWorldModel( playerid, bool )` | Show the weapon to others or not. | yes |
 | `_PlayerOption( playerid, callback, timeout )` | Let the player pick a number. `callback` is the **name** of a global function as text; it gets `( playerid, number, seconds )`. | yes |
 | `_PlayerSetVecView( playerid, vector )` | Eye height when standing, normally (0, 0, 64). | yes |
 | `_PlayerIsKeyDown( playerid, key )` | True while the key is down. `key` is an `IN_` number. | yes |
-| `_PlayerSpectatorStart( playerid, mode )` | Start spectating. `mode` is an `OBS_MODE_` number. |  |
-| `_PlayerSpectatorTarget( playerid, target )` | Whom to watch. |  |
-| `_PlayerSpectatorEnd( playerid )` | Stop spectating. |  |
+| `_PlayerSpectatorStart( playerid, mode )` | Start spectating. `mode` is an `OBS_MODE_` number. | yes |
+| `_PlayerSpectatorTarget( playerid, target )` | Whom to watch. | yes |
+| `_PlayerSpectatorEnd( playerid )` | Stop spectating. | yes |
 | `_PlayerSetVecDuck( playerid, vector )` | Eye height when crouching, normally (0, 0, 24). | yes |
-| `_ScreenText( playerid, message, x, y, r, g, b, a, fadeid, fadeout, holdtime, effect, channel )` | Text on the screen. `effect` 0-2, `channel` 0-5. |  |
+| `_ScreenText( playerid, message, x, y, r, g, b, a, fadeid, fadeout, holdtime, effect, channel )` | Text on the screen. `effect` 0-2, `channel` 0-5. | yes |
 | `_PrintMessage( playerid, type, message )` | Message for one player. Types: `HUD_PRINTNOTIFY`, `HUD_PRINTCONSOLE`, `HUD_PRINTTALK`, `HUD_PRINTCENTER`. | yes |
 | `_PrintMessageAll( type, message )` | The same for everyone. | yes |
 | `_PlayerPreferredModel( playerid )` | The model the player chose, or an empty text if it is not valid. | yes |
-| `_PlayerSilentKill( playerid, respawn_time, dissolve )` | Kill without a message. | yes |
+| `_PlayerSilentKill( playerid [, respawn_time, dissolve] )` | Kill without a message. | yes |
 | `_PlayerDetonateTripmines( playerid )` | Set off the player's tripmines. |  |
-| `_PlayerHolsterWeapon( playerid )` | Put the weapon away. |  |
-| `_PlayerSetFOV( playerid, fov, time )` | Set the field of view. |  |
+| `_PlayerHolsterWeapon( playerid )` | Put the weapon away. | yes |
+| `_PlayerSetFOV( playerid, fov, time )` | Set the field of view. | yes |
 | `_PlayerSetFlashlight( playerid, state )` | Flashlight on or off. | yes |
-| `_PlayerStopZooming( playerid )` | End the zoom. |  |
-| `_PlayerSetChaseCamDistance( playerid, distance )` | Distance of the chase camera. |  |
+| `_PlayerStopZooming( playerid )` | End the zoom. | yes |
+| `_PlayerSetChaseCamDistance( playerid, distance )` | Distance of the chase camera. | yes |
 | `_PlayerLockInPlace( playerid, bool )` | Hold the player in place, or let go. | yes |
-| `_PlayerRemoveAllAmmo( playerid )` | Take all ammo away. |  |
+| `_PlayerRemoveAllAmmo( playerid )` | Take all ammo away. | yes |
 | `_PlayerDisableAttack( playerid, bool )` | Block the attack keys. | yes |
 | `_PlayerShowCrosshair( playerid, bool )` | Show or hide the crosshair. |  |
-| `_PlayerEnableSprint( playerid, bool )` | Allow sprinting. |  |
+| `_PlayerEnableSprint( playerid, bool )` | Allow sprinting. | yes |
 | `_PlayerViewModelSequence( playerid, sequence )` | Play an animation of the weapon in hand, an `ACT_VM_` number. Returns its length in seconds. | yes |
 | `_PlayerGetLimit( playerid, limit )` | Read a limit of this player. |  |
 | `_PlayerSetAnimation( playerid, sequence )` | Play a player animation, a `PLAYER_` number. |  |
-| `_PlayerSetWeaponSequence( playerid, sequence )` | Play a weapon activity, an `ACT_VM_` number. |  |
+| `_PlayerSetWeaponSequence( playerid, sequence )` | Play a weapon activity, an `ACT_VM_` number. | yes |
 | `_PlayerIsCrouching( playerid )` | True if the player crouches. |  |
 | `_PlayerUseVehicle( playerid, vehicle )` | Put the player into a vehicle. |  |
 | `_PlayerGod( playerid, bool )` | God mode on or off. | yes |
 | `_PlayerHasWeapon( playerid, item )` | True if the player has this weapon. |  |
 | `_PlayerWeaponTranslateSequence( playerid, sequence )` | Let the weapon choose how to act out a sequence. |  |
-| `_player.ShowPanel( playerid, name, show )` | Show or hide a panel by name. |  |
+| `_player.ShowPanel( playerid, name, show )` | Show or hide a panel by name. | yes |
 | `_player.SetContextMenu( playerid, name )` | Set the context menu. |  |
 | `_player.GetFlashlight( player )` | True if the flashlight is on. | yes |
 | `_player.SetFlashlight( player, on )` | Flashlight on or off. |  |
@@ -93,9 +93,9 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_EntSetPos( entid, pos )` | Set the position. | yes |
 | `_EntGetVelocity( entid )` | Speed as a vector3. | yes |
 | `_EntSetVelocity( entid, velocity )` | Set the speed. Works on players. | yes |
-| `_EntGetForwardVector( entid )` | Forward direction. |  |
-| `_EntGetRightVector( entid )` | Right direction. |  |
-| `_EntGetUpVector( entid )` | Up direction. |  |
+| `_EntGetForwardVector( entid )` | Forward direction. | yes |
+| `_EntGetRightVector( entid )` | Right direction. | yes |
+| `_EntGetUpVector( entid )` | Up direction. | yes |
 | `_EntFire( entid, action, value, delay )` | Send an input, like the console command ent_fire. | yes |
 | `_EntCreate( entname )` | Create an entity and return its number. It is not in the world until `_EntSpawn`. Below 1 means it failed. | yes |
 | `_EntSpawn( entid )` | Put the entity into the world. | yes |
@@ -103,7 +103,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_EntSetKeyValue( entid, key, value )` | Set a key value as text, before `_EntSpawn`. | yes |
 | `_EntSetModel( ent, model_name )` | Set the model. Call `_EntPrecacheModel` first. | yes |
 | `_EntSetOwner( ent, ownerid )` | Set the owner. The entity does not collide with its owner. | yes |
-| `_EntGetOwner( ent )` | Read the owner. |  |
+| `_EntGetOwner( ent )` | Read the owner. | yes |
 | `_EntRemove( entid )` | Remove the entity. | yes |
 | `_EntExists( entid )` | True if this entity number is in use. | yes |
 | `_EntPrecacheModel( model_name )` | Load a model. Needed before `_EntSetModel`. | yes |
@@ -115,27 +115,27 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_EntitiesFindByClass( classname )` | Table of entity numbers, or nil if there are none. | yes |
 | `_EntitiesFindInSphere( position, radius )` | Table of entity numbers inside a ball. | yes |
 | `_EntitiesFindByName( targetname )` | Table of entity numbers, or nil if there are none. | yes |
-| `_EntityGetPhysicsAttacker( entid )` | Who gets the kill for this object. |  |
+| `_EntityGetPhysicsAttacker( entid )` | Who gets the kill for this object. | yes |
 | `_EntitySetPhysicsAttacker( entid, attacker )` | Who gets the kill when this object hits someone. | yes |
-| `_EntSetGroundEntity( entity, groundentity )` | Set what the entity stands on, -1 for nothing. |  |
-| `_EntGetGroundEntity( entity )` | What the entity stands on. |  |
+| `_EntSetGroundEntity( entity, groundentity )` | Set what the entity stands on, -1 for nothing. | yes |
+| `_EntGetGroundEntity( entity )` | What the entity stands on. | yes |
 | `_EntSetMoveType( entity, type )` | Set the `MOVETYPE_`. | yes |
-| `_EntGetMoveType( entity )` | Read the `MOVETYPE_`. |  |
-| `_EntSetMoveCollide( entity, type )` | Set the `MOVECOLLIDE_`. |  |
-| `_EntGetMoveCollide( entity )` | Read the `MOVECOLLIDE_`. |  |
-| `_EntSetSolid( entity, type )` | Set the `SOLID_`. |  |
-| `_EntGetSolid( entity )` | Read the `SOLID_`. |  |
-| `_EntSetCollisionGroup( entity, group )` | Set the `COLLISION_GROUP_`. |  |
-| `_EntGetCollisionGroup( entity )` | Read the `COLLISION_GROUP_`. |  |
+| `_EntGetMoveType( entity )` | Read the `MOVETYPE_`. | yes |
+| `_EntSetMoveCollide( entity, type )` | Set the `MOVECOLLIDE_`. | yes |
+| `_EntGetMoveCollide( entity )` | Read the `MOVECOLLIDE_`. | yes |
+| `_EntSetSolid( entity, type )` | Set the `SOLID_`. | yes |
+| `_EntGetSolid( entity )` | Read the `SOLID_`. | yes |
+| `_EntSetCollisionGroup( entity, group )` | Set the `COLLISION_GROUP_`. | yes |
+| `_EntGetCollisionGroup( entity )` | Read the `COLLISION_GROUP_`. | yes |
 | `_EntGetWaterLevel( entity )` | 0 = dry, 3 = fully under water. | yes |
-| `_EntSetActivity( entid, sequence )` | Play an activity. NPCs only. |  |
-| `_EntGetDisposition( npc, entity )` | What an NPC thinks of an entity, a `D_` number. |  |
+| `_EntSetActivity( entid, sequence )` | Play an activity. NPCs only. | yes |
+| `_EntGetDisposition( npc, entity )` | What an NPC thinks of an entity, a `D_` number. | yes |
 | `_EntSetParent( entid, parent [, attachment] )` | Fix it to another entity. | yes |
 | `_EntGetParent( entid )` | Read the parent. | yes |
 | `_EntGetName( entid )` | Read the target name. | yes |
 | `_EntSetName( entid, name )` | Set the target name. | yes |
 | `_EntSetMaxHealth( entid, health )` | Set the highest health. | yes |
-| `_EntGetMaxHealth( entid )` | Read the highest health. |  |
+| `_EntGetMaxHealth( entid )` | Read the highest health. | yes |
 
 ## Effects
 
@@ -166,15 +166,15 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_file.Find( wildcard )` | Table of file names, for example `_file.Find( "maps/*.bsp" )`. The list also holds `.` and `..`. | yes |
 | `_file.Delete( filename )` | Delete a file. | yes |
 | `_file.Rename( before, after )` | Rename a file. |  |
-| `_ForceFileConsistency( filename )` | Clients must have the same file as the server. Call it after precaching. |  |
+| `_ForceFileConsistency( filename )` | Clients must have the same file as the server. Call it after precaching. | yes |
 
 ## Game and server
 
 | Function | What it does | Seen |
 |---|---|---|
-| `_StartNextLevel( [map] )` | Go to the next map. |  |
+| `_StartNextLevel( [map] )` | Go to the next map. | yes |
 | `_GetNextMap()` | Name of the next map. |  |
-| `_GetCurrentMap()` | Name of this map. |  |
+| `_GetCurrentMap()` | Name of this map. | yes |
 | `_GetRule( rule_string )` | Read a game rule. | yes |
 | `_ServerCommand( command )` | Run a console command. The text must end with `\n`. | yes |
 | `_GameSetTargetIDRules( int_rule )` | Who sees names when looking at players, a `TRGTID_` number. | yes |
@@ -191,7 +191,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_IsDedicatedServer()` | True on a dedicated server. | yes |
 | `_Msg( message )` | Print to the console. End the text with `\n`. | yes |
 | `_OpenScript( filename )` | Run another script. The path is below `lua/`. | yes |
-| `_ALERT( message )` | Used inside Lua itself for error text. |  |
+| `_ALERT( message )` | Used inside Lua itself for error text. | yes |
 | `_IsLinux()` | True on a Linux server. Old, but real gamemodes use it. | yes |
 
 ## Traces
@@ -199,7 +199,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | Function | What it does | Seen |
 |---|---|---|
 | `_TraceAttack( victim, inflictor, attacker, amount )` | Do damage to what the last trace hit. | yes |
-| `_TraceSetCollisionGroup( group )` | Set the collision group for the next trace. |  |
+| `_TraceSetCollisionGroup( group )` | Set the collision group for the next trace. | yes |
 | `_TraceSetMask( group )` | Set the `MASK_` for the next trace. | yes |
 | `_TraceLine( start, direction, length [, ignore] )` | Shoot an invisible line. `direction` is a forward vector, `length` a number. | yes |
 | `_TraceEndPos()` | Where the last trace ended. | yes |
@@ -209,10 +209,10 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_TraceHit()` | True if the last trace hit something. | yes |
 | `_TraceGetEnt()` | Entity number that was hit, 0 for none. | yes |
 | `_TraceGetSurfaceNormal()` | Direction the hit surface faces. | yes |
-| `_TraceDidHitSky()` | True if it hit the sky. |  |
-| `_TraceDidHitHitbox()` | True if it hit a body part. |  |
+| `_TraceDidHitSky()` | True if it hit the sky. | yes |
+| `_TraceDidHitHitbox()` | True if it hit a body part. | yes |
 | `_TraceGetTexture()` | Texture name of the hit surface. `**studio**` means a model. | yes |
-| `_TraceDidHitWater()` | True if it hit water. |  |
+| `_TraceDidHitWater()` | True if it hit water. | yes |
 | `_MakeDecal( decal )` | Put a decal where the last trace hit. Takes a decal **number**, for example 46 to 51 for blood in real scripts. | yes |
 
 ## Sounds
@@ -228,13 +228,13 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 |---|---|---|
 | `_GModText_Start( font_name )` | Begin a text. Takes a font name. | yes |
 | `_GModText_SetPos( x, y )` | Place on the screen as a part of it, 0 to 1. -1 = middle. | yes |
-| `_GModText_AllowOffscreen( bool )` | Let the text leave the screen. |  |
+| `_GModText_AllowOffscreen( bool )` | Let the text leave the screen. | yes |
 | `_GModText_SetEntity( entid )` | Entity to hover over. | yes |
 | `_GModText_SetColor( r, g, b, a )` | Colour, 0 to 255 each. | yes |
 | `_GModText_SetTime( duration, fadein, fadeout )` | How long it stays and fades, in seconds. | yes |
 | `_GModText_SetDelay( delay )` | Wait this many seconds first. | yes |
 | `_GModText_SetText( text )` | The text. | yes |
-| `_GModText_SetAdditive( bool )` | Additive drawing on or off. |  |
+| `_GModText_SetAdditive( bool )` | Additive drawing on or off. | yes |
 | `_GModText_SetEntityOffset( vector )` | Offset from that entity. | yes |
 | `_GModText_Send( playerid, index )` | Send it. Player 0 = everyone. `index` is the slot that the text fills. | yes |
 | `_GModText_Hide( playerid, index [, fade_time, delay] )` | Hide one text. | yes |
@@ -247,12 +247,12 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 |---|---|---|
 | `_GModRect_Start( material )` | Begin a rectangle. Takes a material name. | yes |
 | `_GModRect_SetPos( x, y, width, height )` | Place and size as parts of the screen, 0 to 1. | yes |
-| `_GModRect_SetEntity( entid )` | Entity to hover over. |  |
+| `_GModRect_SetEntity( entid )` | Entity to hover over. | yes |
 | `_GModRect_SetColor( r, g, b, a )` | Colour, 0 to 255 each. | yes |
 | `_GModRect_SetTime( duration, fadein, fadeout )` | How long it stays and fades, in seconds. | yes |
 | `_GModRect_SetDelay( delay )` | Wait this many seconds first. | yes |
 | `_GModRect_SetAdditive( bool )` | Additive drawing on or off. |  |
-| `_GModRect_SetEntityOffset( vector )` | Offset from that entity. |  |
+| `_GModRect_SetEntityOffset( vector )` | Offset from that entity. | yes |
 | `_GModRect_Send( playerid, index )` | Send it. Player 0 = everyone. `index` is the slot. | yes |
 | `_GModRect_SendAnimate( playerid, index, length, ease )` | Move from the last sent values to the new ones. | yes |
 | `_GModRect_Hide( playerid, index [, fade_time, delay] )` | Hide one rectangle. | yes |
@@ -275,10 +275,10 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 
 | Function | What it does | Seen |
 |---|---|---|
-| `_gameevent.Start( name )` | Start a (fake) game event. |  |
-| `_gameevent.SetString( name, value )` | Set a text value. |  |
-| `_gameevent.SetInt( name, value )` | Set a number value. |  |
-| `_gameevent.Fire()` | Send it. |  |
+| `_gameevent.Start( name )` | Start a (fake) game event. | yes |
+| `_gameevent.SetString( name, value )` | Set a text value. | yes |
+| `_gameevent.SetInt( name, value )` | Set a number value. | yes |
+| `_gameevent.Fire()` | Send it. | yes |
 
 ## Spawn menu
 
@@ -286,7 +286,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 |---|---|---|
 | `_spawnmenu.AddItem( playerid, category, name, command )` | Add a line. `name` with `@` in front is a heading, with `+` a button. `command` is the console command it runs. | yes |
 | `_spawnmenu.RemoveCategory( playerid, category )` | Remove a category. | yes |
-| `_spawnmenu.RemoveAll( playerid )` | Remove everything that was added for this player. |  |
+| `_spawnmenu.RemoveAll( playerid )` | Remove everything that was added for this player. | yes |
 | `_spawnmenu.SetCategory( playerid, category )` | Open a category. |  |
 
 ## NPCs
@@ -303,30 +303,30 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 
 | Function | What it does | Seen |
 |---|---|---|
-| `_phys.EnableMotion( entid, bool )` | false freezes the object. |  |
-| `_phys.EnableDrag( entid, bool )` | Air drag on or off. |  |
-| `_phys.EnableGravity( entid, bool )` | Gravity on or off. |  |
-| `_phys.EnableCollisions( entid, bool )` | Collisions on or off. |  |
+| `_phys.EnableMotion( entid, bool )` | false freezes the object. | yes |
+| `_phys.EnableDrag( entid, bool )` | Air drag on or off. | yes |
+| `_phys.EnableGravity( entid, bool )` | Gravity on or off. | yes |
+| `_phys.EnableCollisions( entid, bool )` | Collisions on or off. | yes |
 | `_phys.GetMass( entid )` | Read the mass. | yes |
-| `_phys.SetMass( entid, mass )` | Set the mass. |  |
-| `_phys.Sleep( entid )` | Let the object rest. |  |
-| `_phys.Wake( entid )` | Wake a resting object. |  |
-| `_phys.IsAsleep( entid )` | True if the object rests. |  |
-| `_phys.HasPhysics( entid )` | True if the entity has physics. |  |
+| `_phys.SetMass( entid, mass )` | Set the mass. | yes |
+| `_phys.Sleep( entid )` | Let the object rest. | yes |
+| `_phys.Wake( entid )` | Wake a resting object. | yes |
+| `_phys.IsAsleep( entid )` | True if the object rests. | yes |
+| `_phys.HasPhysics( entid )` | True if the entity has physics. | yes |
 | `_phys.ConstraintSetEnts( constraint, entity_1, entity_2 )` | Set the two entities of a constraint. |  |
 | `_phys.ApplyForceCenter( entid, force )` | Push the object. `force` is a vector3. | yes |
-| `_phys.ApplyForceOffset( entid, force, worldpos )` | Push the object at a point in the world. |  |
+| `_phys.ApplyForceOffset( entid, force, worldpos )` | Push the object at a point in the world. | yes |
 | `_phys.ApplyTorqueCenter( entid, force )` | Turn the object. | yes |
 
 ## Teams
 
 | Function | What it does | Seen |
 |---|---|---|
-| `_TeamAddScore( teamid, score )` | Add to the team score. |  |
-| `_TeamSetScore( teamid, score )` | Set the team score. |  |
+| `_TeamAddScore( teamid, score )` | Add to the team score. | yes |
+| `_TeamSetScore( teamid, score )` | Set the team score. | yes |
 | `_TeamNumPlayers( teamid )` | Number of players in the team. | yes |
-| `_TeamCount()` | Number of teams. |  |
-| `_TeamScore( teamid )` | Score of the team. |  |
+| `_TeamCount()` | Number of teams. | yes |
+| `_TeamScore( teamid )` | Score of the team. | yes |
 | `_TeamSetName( teamid, name )` | Set the team name. | yes |
 
 ## Utilities
@@ -337,7 +337,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_util.PlayerByUserId( userid )` | Player number for a user id. |  |
 | `_util.EntsInBox( min, max )` | Entities inside a box. |  |
 | `_util.DropToFloor( ent )` | Put an entity on the floor. | yes |
-| `_util.ScreenShake( pos, amp, frequency, duration, radius )` | Shake the screen of players near `pos`. |  |
+| `_util.ScreenShake( pos, amp, frequency, duration, radius )` | Shake the screen of players near `pos`. | yes |
 | `_util.PointAtEntity( ent1, ent2 )` | Turn one entity to face another. |  |
 
 ## Scripted weapons
@@ -351,7 +351,7 @@ Every engine function of GMod 9 that is written down anywhere. For how to use th
 | `_SWEPRunString( weapon, code )` | Run Lua text inside one weapon. | yes |
 | `_swep.GetClipAmmo( weapon, clip )` | Ammo in clip 0 or 1. | yes |
 | `_swep.SetClipAmmo( weapon, clip, amount )` | Set the ammo in clip 0 or 1. |  |
-| `_swep.GetDeathIcon( weapon )` | Name of the death icon. |  |
+| `_swep.GetDeathIcon( weapon )` | Name of the death icon. | yes |
 
 ## Built-in weapons
 

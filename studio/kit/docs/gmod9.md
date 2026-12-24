@@ -43,7 +43,7 @@ my_mod/
   materials/  models/  sound/  maps/
 ```
 
-- Every file in `lua/init/` runs on the server when a map starts. [G9DOC, GMDE]
+- Every file in `lua/init/` runs on the server when a map starts. The game's `init.lua` always comes first, the order of the others is not fixed. [G9DOC, GMDE, G9LUA]
 - The weapon menu lists the **folders** in `lua/weapons/`, and hides folders called `football`, `build` and `hideandseek`. [GMDE]
 - Never ship these files, they belong to the game: `lua/init/init.lua`, `lua/init/swep_menu.lua`, `lua/weapons/base.lua`, anything in `lua/includes/`. [G9LUA, GMDE]
 
@@ -55,8 +55,28 @@ The game folder is `Steam\steamapps\SourceMods\gmod9\` (some people named it `gm
 
 **As a mod folder:** copy the whole folder into `gmod9\mods\`. It must hold a file `ModInfo.txt`. The mod then shows up in the mod manager of the main menu. [G9WIKI, GMDE]
 
-- The file name `ModInfo.txt` and the keys `icon`, `requires` and `searchpath` are documented. **No source shows a complete file**, so the one in the template is a guess (`unverified`). The old tutorial says: copy the one from `mods\counter-strike\` that comes with the game and change the texts. [G9WIKI]
-- `icon` is `gmod/mod_icon_<folder name>`: a 64 x 64 `.vtf` with a `.vmt` in `materials/gmod/`. [G9WIKI]
+```
+"ModInfo"
+{
+	"name"			"My Mod"
+	"version"		"1.0"
+	"author_name"	"Me"
+	"author_email"	""
+	"icon"			"gmod/mod_icon_mymod"
+	"description"	"One line about it."
+
+	"requires"
+	{
+		"gfc"			"240"
+		"searchpath"	"cstrike"
+	}
+}
+```
+
+- These are all keys that are known. They come from the five files that the game brings along and one mod of 2007. `name`, `version`, `author_name` and `icon` stand in all six, the others only in one. What happens without `icon` is not known. `author`, `info` and `up_date` stand in none. [G9LUA, G9CODE]
+- `icon` is a material, any name works: a 64 x 64 `.vtf` with a `.vmt` in `materials/gmod/`. The `.vmt` needs `"UnlitGeneric"` with `"$baseTexture" "gmod/mod_icon_mymod"` and `"$vertexalpha" 1`. [G9WIKI, G9LUA, G9CODE]
+- `requires` is only for mods that use models or sounds of another game. `searchpath` is the folder of that game, `gfc` most likely its number on Steam (240 is Counter-Strike: Source). [G9LUA]
+- A file called `disabled` in the folder of a mod turns the mod off. The mod manager makes it. [G9LUA; that the manager makes it is unverified]
 - The game copies files from `mods\` into `mods\-modcache\`. If a new version of a mod does not show up, the copy there is old: copy your files over it. [GMDE]
 
 ## A weapon
@@ -105,12 +125,28 @@ For right click the names are: `getDamageSecondary`, `getNumShotsSecondary`, `ge
 - `onPrimaryAttack` runs with every override. Real weapons have code in it with 0, 1 and 3. [G9CODE]
 - With override 0 the game takes the ammo. With 1 to 3 do it yourself: `_SWEPUseAmmo( MyIndex, 0, 1 )`. The second value is 0 for the first clip. [G9CODE]
 - Check `_PlayerInfo( Owner, "alive" )` before you create things.
-- Left click needs clip size 1 or more, also without ammo: all 20 real weapons that were read do it that way. For right click they use -1. [G9CODE]
-- Places in the slots: the real weapons use 2 to 9. Which ones the game's own weapons take is not documented. [G9CODE]
+- Left click needs clip size 1 or more, also without ammo: all 60 real weapons that were read do it that way. For right click they use -1. [G9CODE, G9LUA]
+- Places that the game's built-in weapons take: slot 0: 1, 2, 3, 5. Slot 1: 0, 1, 4. Slot 2: 0, 1. Slot 3: 0, 1. Slot 4: 0, 1, 2. Slot 5: 0. Its own Lua weapons, such as the Counter-Strike ones, sit on 1 to 9, and a weapon without own values gets slot 5, place 2. In slot 1 a place from 8 on is free. [G9LUA, G9CODE]
+- `getTracerFreqPrimary()`: 0 = no tracers, 1 = every bullet, 2 = every second one. [G9LUA]
+- `onReload()` that returns false stops the reload, but the player still sees a short jerk. [G9LUA]
+- When a setting changes while playing, for example `getWeaponFOV` or `getBulletSpread` for a zoom, call `_SWEPUpdateVariables( MyIndex )`, so that the game reads all settings again. The zoom itself is `_PlayerSetFOV( Owner, 20, 0.1 )`, and `_PlayerStopZooming( Owner )` ends it. End it in `onReload`, `Holster` and `onDrop` too. [G9LUA]
+- There is no `AddTimer` in a weapon. To run a function of the weapon later, let the main script do it: `_RunString( "AddTimer( 5, 1, _SWEPRunString, " .. MyIndex .. ", 'my_function()' )" )`. [G9CODE, seen in one script]
 - Props are `"prop_physics"`, in some gamemodes `"prop_physics_multiplayer"`. Ragdolls are `"prop_ragdoll"`. Ask with `_EntGetType( ent )`. [G9CODE]
 - `_PrintMessage` with `HUD_PRINTTALK` needs no `\n` at the end. [G9CODE]
 
-Try it in the console: `lua _PlayerGiveSWEP( 1, "weapons/my_mod/weapon_thing.lua" )`. [G9WIKI, G9DOC]
+Try it in the console: `lua _PlayerGiveSWEP( 1, "weapons/my_mod/weapon_thing.lua" )`. [G9WIKI, G9DOC] Some gamemodes leave out `weapons/` and `.lua` and write `"my_mod/weapon_thing"`. Use the long form, the docs name only that one. [G9CODE]
+
+To put a weapon into the world for anyone to pick up: [G9LUA, G9CODE]
+
+```lua
+local gun = _EntCreate( "weapon_swep" )
+if gun > 0 then
+	_EntSetPos( gun, pos )
+	_EntSetKeyValue( gun, "Script", "weapons/my_mod/weapon_thing.lua" )
+	_EntSpawn( gun )
+	_util.DropToFloor( gun )
+end
+```
 
 ## A server script
 
@@ -156,18 +192,19 @@ end
 | Event | Return value |
 |---|---|
 | `eventPlayerSpawnProp( playerid, propname )`, `eventPlayerSpawnRagdoll`, `eventPlayerDuplicateProp`, `eventPlayerDuplicateRagdoll` | true = allow, false = block |
-| `eventPlayerSay( userid, text, team )` | the text to say, `""` = say nothing. `text` also holds the name of the player |
+| `eventPlayerSay( userid, text, team )` | the text to say, `""` = say nothing. `text` starts with the name of the player and a colon. `userid` is 0 for the server console |
 | `canPlayerHaveItem( playerid, itemname )` | true = may pick it up |
 | `eventPlayerUseEntity( playerid, entity )` | true = handled |
 | `onGravGunPunt`, `onGravGunPickup`, `onGravGunLaunch`, `onGravGunDrop`, `onPhysPickup`, `onPhysFreeze` `( userid, entity )` | true = allow |
+| `onPlayerRemove( playerid, entity )` | the remover tool: true = may delete it |
 | `PickDefaultSpawnTeam( userid )` | false = the game picks |
 | `GetPlayerDamageScale( hitgroup )` | number to multiply damage with |
-| `eventPlayerActive( name, userid, steamid )`, `eventPlayerInitialSpawn( playerid )`, `eventPlayerSpawn( userid )`, `eventPlayerDisconnect( name, userid, address, steamid, reason )` | none |
+| `eventPlayerConnect( name, address, steamid )`, `eventPlayerNameChange( userid, newname, oldname )`, `eventPlayerActive( name, userid, steamid )`, `eventPlayerInitialSpawn( playerid )`, `eventPlayerSpawn( userid )`, `eventPlayerDisconnect( name, userid, address, steamid, reason )` | none |
 | `eventPlayerKilled( userid, attacker, weapon )`, `eventPlayerHurt( userid, newhealth, attacker )`, `eventNPCKilled( killerid, killed, inflictor )` | none |
 | `eventPlayerPropSpawned( userid, propid )`, `eventPlayerRagdollSpawned( userid, propid )`, `eventPropBreak( breakerid, propid )` | none |
 | `eventKeyPressed( userid, in_key )`, `eventKeyReleased( userid, in_key )` | none |
 | `onShowHelp`, `onShowTeam`, `onShowSpare1`, `onShowSpare2` `( userid )` | none. F1, F2, F3, F4 |
-| `onTakeDamage( ent, inflictor, attacker, damage )`, `onPhysTakeDamage( ent, inflictor, attacker )` | none |
+| `onTakeDamage( ent, inflictor, attacker, damage )`, `onPhysTakeDamage( ent, inflictor, attacker )`, `onPhysDrop( userid, entity )`, `OnBalloonExplode( balloon, killer )` | none |
 
 All 39 names and arguments: `events` in `tools/data/gmod9_api_names.json`. To see events live, type `lua ShowEvents = true;` in the console. [G9LUA]
 
@@ -192,7 +229,9 @@ end
 
 Others: `gamerulesThink()` every frame, `StartIntermission()` end of the map, `PlayerSpawnChooseModel( playerid )`. If you replace `gamerulesThink`, time limit and frag limit stop working until you write them again.
 
-Start it in the console with `lua_openscript gamemodes/my_game.lua`. A map can start it with an entity `gmod_gamemode`. [G9WIKI, G9CODE]
+Start it in the console with `lua_openscript gamemodes/my_game.lua`. A map can start it with the entity `gmod_gamesetup` and its key `GamemodeScript`. (The old wiki calls the entity `gmod_gamemode`. The game's own list for map makers, `gmod.fgd`, has only `gmod_gamesetup`.) An entity `gmod_runfunction` with the key `FunctionName` lets a map call one of your functions. [G9WIKI, G9CODE, G9LUA]
+
+`cfg/lua.txt` lets the owner of a server turn off the commands `lua` and `lua_openscript` and single functions, such as all of `_file`. So a mod for other people's servers should work without them, or say clearly that it needs them. [G9LUA]
 
 ## Recipes
 
@@ -223,7 +262,7 @@ _GModText_SetPos( 0.71, 0.42 )
 _GModText_SetColor( 255, 255, 255, 255 )
 _GModText_SetTime( 5, 0.5, 0.5 )
 _GModText_SetText( "Hello" )
-_GModText_Send( playerid, 741 )
+_GModText_Send( playerid, 741 )         -- 0 instead of a player = everyone
 
 -- a question with number keys. The function is given by name and must be global
 function my_mod_answer( playerid, number, seconds )
@@ -247,7 +286,72 @@ if _file.Exists( "lua/my_mod_save.txt" ) then
 end
 ```
 
+- To write over an entity, for example a name over a player, call `_GModText_SetEntity( ent )` between `Start` and `Send`. `_GModText_SetEntityOffset( vector3( 0, 0, 80 ) )` moves the text up. The same two exist for `_GModRect`. [G9DOC, G9CODE]
+- The slot numbers go from 0 to about 32000. [G9WIKI]
+- `_GModRect_SendAnimate( playerid, slot, seconds, ease )` instead of `_GModRect_Send` moves a box that is already there to its new place. [G9DOC, G9CODE]
+
 Fonts seen in real scripts: `Default`, `DefaultShadow`, `ImpactMassive`, `ChatFont`, `CloseCaption_Bold`, `BudgetLabel`. [G9CODE]
+
+## Menus without Lua
+
+GMod 9 builds its menus from text files. A mod can bring its own, no Lua needed. All paths start in the mod folder. [G9LUA, G9CODE]
+
+`settings/menu_props/my_mod.txt` adds a page to the prop menu:
+
+```
+"My Mod"
+{
+	"~Barrels"		""
+	"Oil drum"		"models/props_c17/oildrum001.mdl"
+	"#Alyx"			"models/alyx.mdl"
+}
+```
+
+The first sign of a name says what it is: nothing = a prop, `~` or `@` = a heading, `#` = a ragdoll, `!` = an effect, `'` = a sprite, `=` = a file in `settings/entities/`. (The game's own menus use `=` this way. A mod of 2007 explains it as a console command, and `:` as a car.) Such a file makes any built-in entity spawnable. The server needs it too. For example `"=My Jeep" "my_jeep"` and `settings/entities/my_jeep.txt`:
+
+```
+"My Jeep"
+{
+	"classname"		"prop_vehicle_jeep"
+	"type"			"vehicle"
+	"keyvalues"
+	{
+		"model"				"models/buggy.mdl"
+		"vehiclescript"		"scripts/vehicles/jeep_test.txt"
+		"solid"				"6"
+	}
+}
+```
+
+`type` is for the limits of the server: `vehicle`, `prop`, `ragdoll` or `effect`. Without it there is no limit.
+
+`settings/menu_main/my_mod.txt` adds a button to the main part of the spawn menu, and `settings/context_panels/my_mod.txt` the panel that it opens:
+
+```
+"menu"
+{
+	"~My Mod"		""
+	"Settings"		"gm_context my_mod"
+}
+```
+
+```
+"my_mod"
+{
+	"title"			"My Mod"
+	"controls"
+	{
+		"smalltext"	{ "label" "Pick one"  "name" "helptext"  "tall" "20" }
+		"button"	{ "label" "Get the thing"  "command" "my_command" }
+		"slider"	{ "label" "Power"  "name" "gm_balloon_power"  "min" "0"  "max" "5000" }
+		"toggle"	{ "label" "Reverse"  "name" "gm_balloon_reverse" }
+	}
+}
+```
+
+`name` is a console variable of the game, `command` a console command, also one of your own `CONCOMMAND`. These files are read on the computer of each player. On a server only players who have the mod see the menus, so there use `_spawnmenu.AddItem`. [the last sentence is unverified]
+
+Maps get names and pictures in the map list with `settings/levels/my_mod.txt`: `"My Maps" { "Big Room" { "map" "gm_bigroom"  "material" "vgui/chapters/bigroom"  "credits" "Me" } }`.
 
 ## Known bugs of the game
 

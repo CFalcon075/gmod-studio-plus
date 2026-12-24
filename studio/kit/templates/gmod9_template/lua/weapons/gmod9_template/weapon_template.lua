@@ -66,7 +66,7 @@ function getDeathIcon() return "swep_default" end
 function getWeaponSwapHands() return false end
 function getWeaponFOV() return 55 end
 function getWeaponSlot() return 1 end
-function getWeaponSlotPos() return 4 end -- must differ from other weapons in the same slot
+function getWeaponSlotPos() return 8 end -- must differ from other weapons in the same slot, 0 to 7 are often taken
 function getFiresUnderwater() return true end
 function getReloadsSingly() return false end
 

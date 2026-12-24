@@ -14,6 +14,7 @@ Working versions of everything on this page are in `templates/`. Copy from there
 - From the base weapon: `self:ShootBullet( damage, number, spread )`, `self:ShootEffects()`, `self:TakePrimaryAmmo( n )`, `self:CanPrimaryAttack()`. [W]
 - Magazine and reloading: set `Primary.ClipSize`, `DefaultClip` and `Ammo`, and the base weapon reloads by itself. Delete the empty `SWEP:Reload` of the template. Example in [recipes.md](recipes.md).
 - Create entities only inside `if ( SERVER ) then`. [EX10]
+- The muzzle: `local vm = self.Owner:GetViewModel()`, then `vm:GetAttachment( vm:LookupAttachment( "muzzle" ) ).Pos`. The game has already moved this place to where the normal camera sees the muzzle, because the weapon in the hands is drawn with a field of view of its own. So it is right for beams and effects in the world. Inside `SWEP:ViewModelDrawn()` it is wrong: a sprite there sits beside the gun. Take a bone there instead: `vm:GetBonePosition( vm:LookupBone( "name" ) )`. Names of attachments and bones are different in every model. [SDK, not tried in a game]
 - Draw on the screen: `function SWEP:DrawHUD()` in `cl_init.lua`. It runs every frame while the player holds the weapon, so make fonts and colours outside of it. [W]
 
 Hooks by build: `Equip`, `OnDrop`, `DrawWorldModel` v28, `GetTracerOrigin` v59, `FireAnimationEvent` v73, `DoImpactEffect` v96. [CL]
@@ -44,7 +45,51 @@ end
 - Colour: `ent:SetColor( r, g, b, a )`, and `local r, g, b, a = ent:GetColor()`. [W, L13]
 - `ENT:PhysicsCollide( data, physobj )`: do as little as possible inside it. Move the work to `timer.Simple( 0, ... )`. [W]
 - On a physics object the names are `phys:SetAngle( ang )` and `phys:GetAngle()`. [W]
+- A player who stands inside the box of something solid cannot move at all, except with noclip. So do not give an NPC a wider box with `SetCollisionBounds` to make it easier to hit, and do not make a thing solid while a player stands in it. [SDK, not tried in a game]
 - Text over an entity: `AddWorldTip( ent:EntIndex(), text, 0.5, ent:GetPos(), ent )` in `ENT:Draw()`. [W]
+
+## Scripted NPC (SNPC)
+
+The same three files, with another type. Without anything else it walks around by itself. [GAME v139]
+
+```lua
+-- shared.lua
+ENT.Base = "base_ai"
+ENT.Type = "ai"
+
+-- init.lua, after AddCSLuaFile and include
+local look = ai_schedule.New( "MyMod look" )			-- a list of tasks, done one after the other
+look:EngTask( "TASK_GET_PATH_TO_RANDOM_NODE", 256 )		-- a task of the game
+look:EngTask( "TASK_WALK_PATH", 0 )
+look:EngTask( "TASK_WAIT_FOR_MOVEMENT", 0 )
+look:AddTask( "Greet", 200 )							-- a task of your own: TaskStart_Greet, Task_Greet
+
+function ENT:Initialize()
+	self.Entity:SetModel( "models/Kleiner.mdl" )
+	self.Entity:SetHullType( HULL_HUMAN )
+	self.Entity:SetHullSizeNormal()
+	self.Entity:SetSolid( SOLID_BBOX )
+	self.Entity:SetMoveType( MOVETYPE_STEP )
+	self.Entity:CapabilitiesAdd( CAP_MOVE_GROUND | CAP_OPEN_DOORS | CAP_ANIMATEDFACE )
+	self.Entity:SetHealth( 50 )
+end
+
+function ENT:SelectSchedule()							-- called when there is nothing to do
+	self:StartSchedule( look )
+end
+
+function ENT:TaskStart_Greet( distance )				-- once
+	self:TaskComplete()
+end
+
+function ENT:Task_Greet( distance )						-- again and again until TaskComplete
+end
+```
+
+- `self:SetSchedule( SCHED_IDLE_WANDER )` starts a schedule of the game instead of your own. The names begin with `SCHED_`, see `tools/data/old_constants.json`. [GAME v139]
+- The base does nothing with damage, so the NPC does not die by itself. In `ENT:OnTakeDamage( dmginfo )` take `dmginfo:GetDamage()` off its health, and remove it at 0. [GAME v139]
+- The functions for NPCs came with v28. [CL] `ai_schedule` is in the list of v15, but the names of its tasks were only seen in files of v139 and in real NPCs from 2010. [LIST, GAME v139]
+- The map needs an AI node graph for walking. Without one the NPC stands still. [unverified, from general knowledge]
 
 ## Moving and turning things that exist already
 
@@ -109,3 +154,75 @@ Text: `Undone_<name>`, `Cleanup_<name>`, `Cleaned_<name>`. [W, HMODS] Text for a
 `CheckLimit` always says yes in single player, and when the variable is below 0. If the server has no variable `sbox_max<name>`, the limit is 0 and nobody can place anything, so create it with `CreateConVar`. [GAME v139]
 
 Duplicator support: `duplicator.RegisterEntityClass( class, function, "Pos", "Ang", "field1", ... )`. [W] The Bounce Pad tool in `examples/` shows it.
+
+A tool that only **changes** things (colour, size, weight) stores its change on the entity, and the duplicator does it again on the copy: [GAME v139, WIRE; not in the list of v15]
+
+```lua
+local function SetPower( ply, ent, data )
+	ent.MyModPower = data.power
+	duplicator.StoreEntityModifier( ent, "mymod_power", data )
+end
+duplicator.RegisterEntityModifier( "mymod_power", SetPower )
+
+SetPower( ply, trace.Entity, { power = 5 } )			-- in TOOL:LeftClick, on the server
+```
+
+An entity can also do it itself: `ENT:PreEntityCopy()` runs before it is copied, `ENT:PostEntityPaste( ply, ent, created )` on the copy. `created` is a table from old entity numbers to new entities. [GAME v139, WIRE]
+
+## Keys for things that players build (Sandbox only)
+
+With the `Numpad` control the player picks a key. The server then ties it to your thing: [GAME v139, WIRE]
+
+```lua
+numpad.Register( "MyMod_On", function( ply, ent )
+	if ( !ent:IsValid() ) then return false end			-- false = forget this key
+	ent:TurnOn()										-- a function of your entity
+end )
+
+numpad.OnDown( ply, self:GetClientNumber( "key" ), "MyMod_On", ent )
+numpad.OnUp( ply, self:GetClientNumber( "key" ), "MyMod_Off", ent )
+```
+
+Everything after the name is handed to the function. To press a key from a script: `numpad.Activate( ply, nil, { key } )`, and `numpad.Deactivate` with the same values. GMod 13 has `numpad.Activate( ply, key )`. [GAME v139, WIRE]
+
+## Entries in the spawn menu without a new entity
+
+Put these into a file in `lua/autorun/` that also sends itself with `AddCSLuaFile`: both sides need them. [GAME v139]
+
+```lua
+list.Set( "NPC", "mymod_guard", {
+	Name = "Guard", Class = "npc_combine_s", Category = "My Mod",
+	Model = "models/Combine_Super_Soldier.mdl", KeyValues = { SquadName = "guards" },
+} )
+list.Set( "Vehicles", "mymod_jeep", {
+	Name = "My Jeep", Class = "prop_vehicle_jeep_old", Category = "My Mod", Author = "Me", Information = "A jeep",
+	Model = "models/buggy.mdl", KeyValues = { vehiclescript = "scripts/vehicles/jeep_test.txt" },
+} )
+list.Set( "NPCWeapons", "weapon_mymod", "My Gun" )
+list.Set( "ThrusterModels", "models/props_c17/oildrum001.mdl", {} )
+list.Set( "WheelModels", "models/props_vehicles/tire001c_car.mdl", { wheel_rx = 0, wheel_ry = 0, wheel_rz = 0 } )
+```
+
+An NPC can also have `SpawnFlags`, `Skin`, `Offset`, `OnFloor` and `OnCeiling`. A scripted NPC gets into the menu the same way, with its class name as `Class`.
+
+## Wiremod as an extra
+
+Wiremod is an add-on, not part of the game. Ask for its functions first, then your entity works with and without it. These names stayed the same from 2007 to September 2012. [WIRE]
+
+```lua
+-- in ENT:Initialize(), on the server
+if ( Wire_CreateInputs ) then
+	self.Inputs = Wire_CreateInputs( self.Entity, { "On" } )
+	self.Outputs = Wire_CreateOutputs( self.Entity, { "Speed" } )
+end
+
+function ENT:TriggerInput( name, value )				-- Wiremod calls this. value is a number
+	if ( name == "On" ) then self:SetOn( value != 0 ) end		-- a function of your entity
+end
+
+-- when a value changes
+if ( Wire_TriggerOutput ) then Wire_TriggerOutput( self.Entity, "Speed", 5 ) end
+
+-- in ENT:OnRemove()
+if ( Wire_Remove ) then Wire_Remove( self.Entity ) end
+```

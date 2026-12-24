@@ -133,6 +133,17 @@ class Report:
         if problem not in self.problems:
             self.problems.append(problem)
 
+    def check_info(self, path, shown, root_key, source):
+        """info.txt or ModInfo.txt. Returns the names of its keys, or None if the file is not valid."""
+        text = re.sub(r"(?m)^\s*//.*$", "", path.read_text(encoding="utf-8-sig", errors="replace"))
+        keys = re.findall(r'"([^"\n]*)"[ \t]+"([^"\n]*)"', text)
+        if not re.match(r'\s*"?' + root_key + r'"?\s*\{.*\}\s*$', text, re.S | re.I) or text.count('"') % 2 or text.count("{") != text.count("}"):
+            self.add("ERROR", shown, 0, f'Not valid. It must look like: "{root_key}" {{ "name" "My name" ... }} [{source}]')
+            return None
+        if not any(k.lower() == "name" and v.strip() for k, v in keys):
+            self.add("ERROR", shown, 0, f'The "name" line is missing or empty. [{source}]')
+        return [k for k, _ in keys]
+
     def add_block_error(self, f):
         """Find a missing 'end' or bracket. This is not a full Lua parser."""
         stack = []

@@ -51,6 +51,8 @@ PLAYER_INFO = set("name connected ping packetloss networkid health armor alive k
 MUST_HAVE = {"getClassName", "getPrintName", "getViewModel", "getWorldModel"}
 GMOD10_TABLES = {"SWEP", "ENT", "TOOL", "GM", "GAMEMODE", "EFFECT", "PANEL"}
 SHIPPED_INCLUDES = set("defines concommands backcompat vector3 luathink player misc events timers eventhook".split())
+MOD_INFO_KEYS = set("name version author_name author_email icon description gfc searchpath".split())  # all keys seen in real files
+MOD_INFO_INSTEAD = {"author": "author_name", "info": "description", "email": "author_email"}
 HIDDEN_CATEGORIES = {"football", "build", "hideandseek"}  # left out by the game's own swep_menu.lua
 
 
@@ -280,7 +282,7 @@ class Gmod9Checker(Report):
             elif name == "_ServerCommand" and first is not None and not first.endswith("\\n"):
                 self.add("WARNING", f, line, "_ServerCommand: the text must end with \\n, or the command may not run. [G9DOC]")
             elif name == "_EntSetModel" and not precached:
-                self.add("WARNING", f, line, "_EntSetModel: load the model first with _EntPrecacheModel( model ). [G9DOC]")
+                self.add("WARNING", f, line, "_EntSetModel: load the model first with _EntPrecacheModel( model ), here or in another file of the mod. [G9DOC]")
             elif name == "AddTimer" and len(args) > 2 and f.text(args[2][-1]) == ")" and f.text(args[2][0]) != "function":
                 self.add("WARNING", f, line, "AddTimer: the third value looks like a call, which runs at once. Pass the function without (), and its values after it.")
 
@@ -316,8 +318,11 @@ class Gmod9Checker(Report):
         if info is None:
             hint = " info.txt is the name for GMod 10-12." if (root / "info.txt").is_file() else " addon.json is for GMod 13." if (root / "addon.json").is_file() else ""
             self.add("WARNING", "ModInfo.txt", 0, f"Missing.{hint} Without it the folder does not work in gmod9/mods/, only by copying its lua folder into gmod9/. [G9WIKI, GMDE]")
-        elif not info.read_text(encoding="utf-8-sig", errors="replace").strip():
-            self.add("ERROR", info.name, 0, "Empty.")
+        else:
+            for key in self.check_info(info, info.name, "ModInfo", "G9LUA") or []:
+                if key.lower() not in MOD_INFO_KEYS:
+                    fix = f'Write "{MOD_INFO_INSTEAD[key.lower()]}".' if key.lower() in MOD_INFO_INSTEAD else "Leave it out."
+                    self.add("WARNING", info.name, 0, f'"{key}": no real ModInfo.txt has this key. {fix} [G9LUA, G9CODE]')
         for name, right in {"sounds": "sound", "material": "materials", "model": "models", "map": "maps", "gamemodes": "lua/gamemodes", "weapons": "lua/weapons", "init": "lua/init"}.items():
             if (root / name).is_dir():
                 self.add("ERROR", name + "/", 0, f"Wrong place or name. It must be '{right}'. [G9WIKI]")
@@ -362,5 +367,7 @@ class Gmod9Checker(Report):
             path = text.replace("\\", "/")
             if path.lower().startswith("lua/"):
                 self.add("ERROR", f, f.tokens[i].line, f'{function}: the path starts below lua/, so write "{path[4:]}". [G9LUA]')
+            elif function == "_PlayerGiveSWEP" and any((root / "lua" / start / (path + ".lua")).is_file() for start in ("", "weapons")):
+                continue  # the short form "my_pack/weapon_x", which real gamemodes use too
             elif not (root / "lua" / path).is_file() and not re.match(r"includes/|gamemodes/default/", path):
                 self.add("WARNING", f, f.tokens[i].line, f'{function}: "{path}" is not in this add-on.')
