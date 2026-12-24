@@ -1,0 +1,759 @@
+"""Everything the program can do. The window and the AI tools (MCP) both call these functions and nothing else, so both can do the same.
+
+Every public function here becomes an AI tool; its docstring is what the agent reads. `by` says who asked and is filled in by the caller.
+"""
+
+import inspect
+import json
+import re
+import struct
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import config, export, fields, games, help, install, keyvalues, look, maths, mdl, render, scene, starter, vtf
+from . import content as content_module
+from . import project as store
+from .fields import StudioError
+from .project import Project
+
+ACTIONS = {}
+CHANGES = set()  # the actions that must know who asked
+VIEW_OF = {"view": "first", "world": "third", "entity": "entity"}
+LOOK_FUNCTIONS = {"ViewModelDrawn", "DrawWorldModel", "GetViewModelPosition", "DrawLook", "PreDrawViewModel"}
+NEW_HOLD_TYPES = {"camera", "magic", "revolver"}  # not in the old games
+
+
+def action(function):
+    ACTIONS[function.__name__] = function
+    if "by" in inspect.signature(function).parameters:
+        CHANGES.add(function.__name__)
+    return function
+
+
+def _content(p):
+    return content_module.Content(p.source, p.data["game"])
+
+
+def _content_of(project):
+    """For actions that also work without a project."""
+    return _content(Project(project)) if project else content_module.Content()
+
+
+def _target(d):
+    """The installed game that the project is made for, looked at anew, or None. A folder that has disappeared is no error."""
+    chosen = d.get("target")
+    if not chosen:
+        return None
+    if not games.is_remembered(chosen["folder"]):  # the project may come from somebody else, so do not even look there
+        return {**chosen, "problem": f"the add-on was made for the game in {chosen['folder']}, and nobody has chosen that one on this computer"}
+    try:
+        now = games.look_at(chosen["folder"])
+    except StudioError as e:
+        return {**chosen, "problem": str(e)}
+    if now["game"] != d["game"]:
+        return {**chosen, "problem": f"there is now {now['version']} in {now['folder']}"}
+    return {**{k: now[k] for k in ("folder", "build", "builds", "version", "sure")}, "problem": ""}
+
+
+def _build(d):
+    """The exact build to check for, or None for all builds of the version."""
+    return (_target(d) or {}).get("build")
+
+
+def _overview(p):
+    d = p.data
+    return {"project": p.name, "name": d["name"], "game": d["game"], "target": _target(d), "info": d["info"], "items": d["items"], "files": p.files(),
+            "revision": d["revision"], "last_change": d.get("last_change"), "folder": str(p.folder)}
+
+
+# ---------------------------------------------------------------- projects
+
+@action
+def list_projects() -> list[dict[str, Any]]:
+    """List all add-on projects with their game version, weapons and entities. A damaged one has a "problem"."""
+    out = []
+    for name in store.names():
+        try:
+            d = Project(name).data
+        except (StudioError, OSError) as e:  # one damaged project must not hide the others
+            out.append({"project": name, "name": name, "game": "", "items": [], "last_change": None, "problem": str(e)})
+            continue
+        out.append({"project": name, "name": d["name"], "game": d["game"], "items": [f"{i['kind']} {i['class']}" for i in d["items"]],
+                    "last_change": d.get("last_change")})
+    return out
+
+
+@action
+def create_project(name: str, game: str = "", author: str = "", description: str = "", game_folder: str = "", by: str = "agent") -> dict[str, Any]:
+    """Start a new, empty add-on. game is "gmod10", "gmod12" or "gmod13". With game_folder (see list_games) it is made for that installed game and its exact
+    build, and game may be empty. Next step: add_item. The answer names the project folder, use it as `project` everywhere."""
+    target = _choose(game_folder, game) if game_folder else None
+    info = {"author": author or config.load()["author"] or "Unknown", "version": "1.0", "description": description}
+    p = store.create(name, target["game"] if target else game, info, target and {k: target[k] for k in TARGET})
+    if target:
+        games.remember(target["folder"])
+    return _overview(p)
+
+
+@action
+def get_project(project: str) -> dict[str, Any]:
+    """Show one add-on completely: settings of every weapon and entity, all parts, own files and the last change."""
+    return _overview(Project(project))
+
+
+@action
+def change_project(project: str, name: str | None = None, game: str | None = None, author: str | None = None, version: str | None = None,
+                   description: str | None = None, by: str = "agent") -> dict[str, Any]:
+    """Change the add-on's name, author, version, description or game ("gmod10", "gmod12", "gmod13").
+    With another game, starter files that nobody changed are replaced by those for that game. Changed files stay as they are; run check_addon afterwards."""
+    if game is not None and game not in fields.GAMES:
+        raise StudioError(f"game must be one of: {', '.join(fields.GAMES)}")
+    if name is not None and not name.strip():
+        raise StudioError("the name must not be empty")
+    p = Project(project)
+    with p.change("changed the add-on's details", by) as d:
+        d["name"] = " ".join(name.split()) if name is not None else d["name"]
+        if game and game != d["game"]:
+            _switch(p, d, game)
+            d.pop("target", None)  # that installed game has another version
+        for key, value in (("author", author), ("version", version), ("description", description)):
+            if value is not None:
+                d["info"][key] = " ".join(value.split())
+    return _overview(p)
+
+
+@action
+def undo(project: str, by: str = "agent") -> dict[str, Any]:
+    """Take back the newest change to a project, including changes to its Lua files. Can be repeated."""
+    p = Project(project)
+    label = p.undo(by)
+    return {"undone": label, **_overview(p)}
+
+
+def _switch(p, d, game):
+    """Make the project for another game. What is still as the program made it is made anew for that game; what somebody changed stays."""
+    old, d["game"] = d["game"], game
+    if old == game:
+        return
+    for item in d["items"]:
+        new = starter.files(item["kind"], game, item["class"])
+        for file, text in starter.files(item["kind"], old, item["class"]).items():
+            name = f"{store.item_folder(item)}/{file}"
+            if name in p.files() and p.path(name)[1].read_bytes().replace(b"\r\n", b"\n") == text.encode("utf-8"):
+                p.write_file(name, new[file].encode("utf-8"))
+        if item["settings"].get("view_model") == _first_view_model(old):
+            item["settings"]["view_model"] = _first_view_model(game)
+
+
+def _first_view_model(game):
+    # In GMod 13 a c_ model, which the game draws with the player's own arms.
+    return "models/weapons/c_pistol.mdl" if game == "gmod13" else fields.defaults(fields.ITEMS["weapon"])["view_model"]
+
+
+# ---------------------------------------------------------------- installed games
+
+TARGET = ("folder", "build", "builds", "version", "sure")
+
+
+def _choose(folder, game=""):
+    found = games.look_at(folder)
+    if not found["can_make"]:
+        raise StudioError(f"in {found['folder']} there is {found['version']}. This program makes add-ons only for {', '.join(fields.GAMES.values())}. "
+                          f"What it saw: {'; '.join(found['why']) or 'nothing that names a version'}.")
+    if game and game != found["game"]:
+        raise StudioError(f"game is {game!r}, but in {found['folder']} there is {found['version']}")
+    return found
+
+
+@action
+def list_games() -> list[dict[str, Any]]:
+    """List the Garry's Mod games on this computer (GMod 9 to 13) with their exact version, how sure that is and why. Only looks, starts nothing.
+    A remembered folder that is gone has missing = true. If a game is not in the list, ask the user for its folder and use look_at_game."""
+    return games.find()
+
+
+@action
+def look_at_game(folder: str) -> dict[str, Any]:
+    """Which exact version of Garry's Mod is in this folder? folder is the full path of its garrysmod folder or of the game folder around it. Only reads."""
+    return games.look_at(folder)
+
+
+@action
+def choose_game(project: str, folder: str = "", by: str = "agent") -> dict[str, Any]:
+    """Make the add-on for one installed game: find_function, the checks and the limits for models then use its exact build, for example v139.
+    folder is from list_games. Empty = for every build of the version again. The choice also decides where put_into_game puts the add-on."""
+    p = Project(project)
+    if not folder:
+        with p.change("made it for every build again", by) as d:
+            d.pop("target", None)
+        return _overview(p)
+    found = _choose(folder)
+    with p.change(f"chose the game {found['version']}", by) as d:
+        _switch(p, d, found["game"])
+        d["target"] = {k: found[k] for k in TARGET}
+    games.remember(found["folder"])
+    return _overview(p)
+
+
+@action
+def forget_game(folder: str) -> list[dict[str, Any]]:
+    """Take a folder out of the list of remembered games. Touches nothing in the folder itself. Returns the new list."""
+    games.forget(folder)
+    return games.find()
+
+
+# ---------------------------------------------------------------- weapons and entities
+
+@action
+def describe_settings(kind: str) -> dict[str, Any]:
+    """Explain every setting. kind is "weapon", "entity", or a part type: "model", "sprite", "text"."""
+    table = {**fields.ITEMS, **fields.PARTS}.get(kind)
+    if table is None:
+        raise StudioError(f"kind must be one of: {', '.join([*fields.ITEMS, *fields.PARTS])}")
+    return fields.describe(table)
+
+
+@action
+def add_item(project: str, kind: str, name: str, class_name: str = "", by: str = "agent") -> dict[str, Any]:
+    """Add a weapon (SWEP) or an entity (SENT) made from a working template. kind is "weapon" or "entity".
+    The weapon shoots on left click and throws a model on right click; the entity is a physics object that counts how often it is used.
+    class_name is the internal name in small letters, made from the name if empty. Its Lua files can be changed with write_file."""
+    if kind not in fields.ITEMS:
+        raise StudioError(f"kind must be weapon or entity, not {kind!r}")
+    p = Project(project)
+    with p.change(f"added the {kind} {name}", by) as d:
+        cls = store.check_class(d, class_name or store.folder_name(name))
+        settings = fields.defaults(fields.ITEMS[kind])
+        settings["print_name"] = fields.check(fields.ITEMS[kind], "print_name", name)
+        if kind == "weapon":
+            settings["view_model"] = _first_view_model(d["game"])
+        item = {"kind": kind, "class": cls, "settings": settings, "parts": {place: [] for place in fields.PLACES[kind]}}
+        d["items"].append(item)
+        for file, text in starter.files(kind, d["game"], cls).items():
+            p.write_file(f"{store.item_folder(item)}/{file}", text.encode("utf-8"))
+    return _overview(p)
+
+
+@action
+def remove_item(project: str, item: str, by: str = "agent") -> dict[str, Any]:
+    """Remove a weapon or entity together with its Lua files. undo brings it back."""
+    p = Project(project)
+    with p.change(f"removed {item}", by) as d:
+        gone = p.item(item)
+        for name in p.files():
+            if name.startswith(store.item_folder(gone) + "/"):
+                p.delete_file(name)
+        d["items"].remove(gone)
+    return _overview(p)
+
+
+@action
+def change_item(project: str, settings: dict[str, Any], item: str = "", by: str = "agent") -> dict[str, Any]:
+    """Change settings of a weapon or entity, for example {"view_fov": 70, "world_size": 1.5, "damage": 30}. See describe_settings for all names.
+    item is the class name; it may be empty if the add-on has only one item. Only the given settings change."""
+    if not settings:
+        raise StudioError("settings is empty, nothing to change")
+    p = Project(project)
+    with p.change("", by) as d:
+        found = p.item(item)
+        table = fields.ITEMS[found["kind"]]
+        clean = {name: fields.check(table, name, value) for name, value in settings.items()}
+        found["settings"].update(clean)
+        p.label = f"{found['class']}: changed {', '.join(clean)}"
+    return {"item": found["class"], "changed": clean, "revision": d["revision"]}
+
+
+# ---------------------------------------------------------------- parts
+
+def _hand_bone(p, item, where):
+    """The bone of the right hand. Some view models only have one of the weapon itself, or none that is known ("")."""
+    if where == "world":
+        return look.RIGHT_HAND
+    try:
+        bones = _content(p).model(item["settings"]["view_model"]).bones if where == "view" else []
+    except mdl.ModelError:
+        return ""
+    for pattern in (r"r(ight)?_hand$", r"(^|\.)(gun|python|crossbow_base)$", r"(?<!hands)_parent$", r"(^|\.)(base|handle)$"):
+        for bone in bones:
+            if re.search(pattern, bone.name, re.I):
+                return bone.name
+    return ""
+
+
+@action
+def add_part(project: str, type: str, where: str, name: str, settings: dict[str, Any] | None = None, item: str = "", by: str = "agent") -> dict[str, Any]:
+    """Attach something to a weapon or entity. type is "model", "sprite" (a glow) or "text".
+    where is "view" (on the view model, seen in your own hands), "world" (on the weapon other players see) or "entity".
+    settings: see describe_settings(type), for example {"model": "models/props_junk/watermelon01.mdl", "bone": "ValveBiped.Bip01_R_Hand", "pos": [8, 3, -4], "size": [0.3, 0.3, 0.3]}.
+    pos is (forward, right, up) seen from the bone, whose directions are often surprising: use preview to see where a part ends up. describe_model lists the bones.
+    A weapon usually needs the same part twice, once in view and once in world; copy_part helps. Without bone, rel and pos the part gets a place where it is easy to see (a text can be read there); start from that."""
+    if type not in fields.PARTS:
+        raise StudioError(f"type must be one of: {', '.join(fields.PARTS)}")
+    p = Project(project)
+    with p.change(f"added the part {name}", by) as d:
+        found = p.item(item)
+        name = store.check_part_name(found, where, name)
+        values = {**fields.defaults(fields.PARTS[type]), **{k: fields.check(fields.PARTS[type], k, v) for k, v in (settings or {}).items()}}
+        part = {"name": name, "type": type, "settings": values}
+        store.parts_of(found, where).append(part)
+        store.check_rel(found, where, part)
+        if not {"bone", "rel", "pos"} & set(settings or {}):
+            values["bone"] = _hand_bone(p, found, where)
+            pos, angle = scene.start_place(_content(p), found, VIEW_OF[where], name)
+            values.update(pos=pos, **({} if "angle" in (settings or {}) else {"angle": angle}))
+    return {"item": found["class"], "where": where, "part": part, "revision": d["revision"]}
+
+
+@action
+def change_part(project: str, where: str, name: str, settings: dict[str, Any] | None = None, new_name: str = "", item: str = "", by: str = "agent") -> dict[str, Any]:
+    """Change an attached part: any of its settings (see describe_settings) and/or its name. Only the given settings change."""
+    if not settings and not new_name:
+        raise StudioError("nothing to change: give settings or new_name")
+    p = Project(project)
+    with p.change("", by) as d:
+        found = p.item(item)
+        part = store.find_part(found, where, name)
+        clean = {k: fields.check(fields.PARTS[part["type"]], k, v) for k, v in (settings or {}).items()}
+        part["settings"].update(clean)
+        if new_name and new_name != name:
+            others = {**found, "parts": {where: [x for x in found["parts"][where] if x is not part]}}
+            part["name"] = store.check_part_name(others, where, new_name)
+            for other in found["parts"][where]:
+                if other["settings"]["rel"] == name:
+                    other["settings"]["rel"] = part["name"]
+        store.check_rel(found, where, part)
+        p.label = f"{part['name']}: changed {', '.join([*clean, *(['name'] if new_name else [])])}"
+    return {"item": found["class"], "where": where, "part": part, "revision": d["revision"]}
+
+
+@action
+def remove_part(project: str, where: str, name: str, item: str = "", by: str = "agent") -> dict[str, Any]:
+    """Remove an attached part. Parts that were attached to it are removed too."""
+    p = Project(project)
+    with p.change(f"removed the part {name}", by) as d:
+        found = p.item(item)
+        gone = {store.find_part(found, where, name)["name"]}
+        while more := {x["name"] for x in found["parts"][where] if x["settings"]["rel"] in gone} - gone:
+            gone |= more
+        found["parts"][where] = [x for x in found["parts"][where] if x["name"] not in gone]
+    return {"item": found["class"], "removed": sorted(gone), "revision": d["revision"]}
+
+
+@action
+def copy_part(project: str, where: str, name: str, to: str, new_name: str = "", item: str = "", by: str = "agent") -> dict[str, Any]:
+    """Copy a part, for example from "view" to "world". The bones of a view model and a player differ, so check bone, pos and angle afterwards."""
+    p = Project(project)
+    with p.change(f"copied the part {name}", by) as d:
+        found = p.item(item)
+        old = store.find_part(found, where, name)
+        part = {"name": store.check_part_name(found, to, new_name or (name if to != where else f"{name} 2")), "type": old["type"],
+                "settings": {k: list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v for k, v in old["settings"].items()}}
+        if to != where:
+            part["settings"].update(rel="", bone=_hand_bone(p, found, to))
+        found["parts"][to].append(part)
+    return {"item": found["class"], "where": to, "part": part, "revision": d["revision"]}
+
+
+# ---------------------------------------------------------------- looking at things
+
+@action
+def find_game_files(kind: str, search: str = "", project: str = "", limit: int = 60) -> dict[str, Any]:
+    """Search models, materials or sounds in the user's installed Source games and in the project. kind is "model", "material" or "sound".
+    Sounds are files (sound/weapons/...) and names (Weapon_Pistol.Single); a setting takes both, a file without "sound/" in front.
+    search holds words that must all appear in the path, for example "weapons w_ pistol". Each result says which game it comes from."""
+    if kind not in content_module.KINDS:
+        raise StudioError(f"kind must be one of: {', '.join(content_module.KINDS)}")
+    files, total = _content_of(project).search(kind, search, max(1, min(500, limit)))
+    return {"total": total, "files": files}
+
+
+@action
+def describe_model(model: str, project: str = "") -> dict[str, Any]:
+    """Show what is inside a model: size, bones (for attaching parts), skins, body groups, animations, model version and which game it comes from."""
+    c = _content_of(project)
+    m = c.model(model)
+    source = c.find(model)
+    return {"model": content_module.clean(model), "from": source.name, "note": c.note(source, content_module.clean(model)), "version": m.version,
+            "size": {axis: round(m.hull[i + 3] - m.hull[i], 1) for i, axis in enumerate(("forward", "sideways", "up"))},
+            "bones": [b.name for b in m.bones], "skins": max(1, len(m.skins)),
+            "bodygroups": [{"number": i, "name": b["name"], "choices": len(b["models"])} for i, b in enumerate(m.body)],
+            "animations": [s.name for s in m.sequences][:80], "attachments": m.attachments, "materials": [x["name"] for x in c.model_materials(m)]}
+
+
+@action
+def list_bones(project: str, where: str, item: str = "") -> list[str]:
+    """Names of the bones a part can be attached to. where is "view", "world" (the bones of the player) or "entity". The most useful ones come first."""
+    p = Project(project)
+    found = p.item(item)
+    store.parts_of(found, where)
+    if where == "world":
+        return look.PLAYER_BONES
+    m = _content(p).model(found["settings"]["view_model" if where == "view" else "model"])
+    best = _hand_bone(p, found, where)
+    useful = re.compile(r"hand|gun|weapon|python|muzzle|parent", re.I)
+    return sorted((b.name for b in m.bones), key=lambda n: (n != best, "finger" in n.lower(), not useful.search(n)))
+
+
+@action
+def show_model(model: str, project: str = "", yaw: float = 215.0, pitch: float = 15.0, width: int = 320, height: int = 240) -> bytes:
+    """Draw a picture of a single model, to see what it is before using it."""
+    if not (64 <= width <= 1600 and 64 <= height <= 1200):
+        raise StudioError("width must be 64 to 1600 and height 64 to 1200")
+    c = _content_of(project)
+    c.model(model)
+    thing = {"key": model, "type": "model", "model": content_module.clean(model), "matrix": maths.IDENTITY, "size": [1, 1, 1], "pose": "first", "skin": 0,
+             "bodygroups": {}, "color": [255] * 4, "material": "", "bright": False}
+    return render.draw(c, {"view": "entity", "things": [thing], "notes": []}, width, height, yaw, pitch)
+
+
+@action
+def preview(project: str, view: str = "", item: str = "", width: int = 640, height: int = 480, yaw: float | None = None, pitch: float = 15.0,
+            distance: float = 1.0, hide_player: bool = False, arrows: str = "") -> bytes:
+    """Draw a picture of a weapon or entity as it will look in the game. view is "first" (in your own hands), "third" (held by a player) or "entity".
+    Outside the first-person view, yaw and pitch turn the camera in degrees and distance moves it (0.5 = closer, 2 = further away).
+    Third person, yaw: 90 looks at the weapon's right side, -90 at its left side, 180 from the front. The player's pose is only an example.
+    arrows is the name of a part, or "world model": arrows show which way its position numbers count. F (red) = forward, R (green) = right, U (blue) = up."""
+    p = Project(project)
+    found = p.item(item)
+    c = _content(p)
+    s = scene.build(c, found, view or ("first" if found["kind"] == "weapon" else "entity"))
+    if hide_player:
+        s["things"] = [t for t in s["things"] if not t.get("background")]
+    if not (64 <= width <= 1600 and 64 <= height <= 1200 and 0.05 <= distance <= 20):
+        raise StudioError("width must be 64 to 1600, height 64 to 1200 and distance 0.05 to 20")
+    marked = None
+    if arrows:
+        can = {t["key"]: t for t in s["things"] if t.get("frame") and t["key"] != "view model"}
+        if arrows not in can:
+            raise StudioError(f"arrows must be the name of a part in this view, not {arrows!r}. There are: {', '.join(can) or 'none'}")
+        marked = can[arrows]
+    return render.draw(c, s, width, height, yaw, pitch, distance, marked)
+
+
+# ---------------------------------------------------------------- own files
+
+@action
+def read_file(project: str, path: str) -> str:
+    """Read one of the project's own text files, for example "lua/weapons/my_gun/shared.lua". get_project lists them."""
+    p = Project(project)
+    text = path.replace("\\", "/").strip("/")
+    if text not in p.files():
+        raise StudioError(f"there is no file {path!r}. Files: {', '.join(p.files())}")
+    if not text.lower().endswith(store.TEXT_FILES):
+        raise StudioError(f"{path} is not a text file")
+    return (p.source / text).read_text(encoding="utf-8", errors="replace")
+
+
+@action
+def write_file(project: str, path: str, text: str, by: str = "agent") -> dict[str, Any]:
+    """Create or replace a text file (.lua, .txt, .vmt) of the add-on, for example "lua/weapons/my_gun/shared.lua" or "lua/autorun/my_addon.lua".
+    Write Lua for the project's game version: most of what you know is GMod 13 and breaks in GMod 10 and 12; use find_function and read_help when unsure, and check_addon afterwards.
+    settings.lua and look.lua are written by the program: change settings and parts instead."""
+    if not path.endswith(store.TEXT_FILES):
+        raise StudioError(f"write_file is for text files only: {', '.join(store.TEXT_FILES)}. Use import_file for others.")
+    if len(text) > 1_000_000:
+        raise StudioError("this text is too long for an add-on file")
+    p = Project(project)
+    with p.change(f"wrote {path}", by) as d:
+        name = p.write_file(path, text.replace("\r\n", "\n").encode("utf-8"))
+    return {"written": name, "revision": d["revision"]}
+
+
+@action
+def import_file(project: str, source: str, path: str, by: str = "agent") -> dict[str, Any]:
+    """Copy a file from the computer into the add-on, such as a model (.mdl with its .vvd, .vtx and .phy files), a texture (.vtf) or a sound (.wav).
+    source is the full path on the computer, path the place in the add-on, for example "models/weapons/w_my_gun.mdl"."""
+    file = config.full_path(source)
+    if not file.is_file():
+        raise StudioError(f"there is no file {source}")
+    if file.suffix.lower() != Path(path).suffix.lower():
+        raise StudioError("source and path must have the same ending")
+    if file.stat().st_size > 100_000_000:
+        raise StudioError("this file is larger than 100 MB")
+    p = Project(project)
+    with p.change(f"added the file {path}", by) as d:
+        name = p.write_file(path, file.read_bytes())
+    return {"written": name, "revision": d["revision"]}
+
+
+@action
+def delete_file(project: str, path: str, by: str = "agent") -> dict[str, Any]:
+    """Delete one of the project's own files. undo brings it back."""
+    p = Project(project)
+    with p.change(f"deleted {path}", by) as d:
+        name = p.delete_file(path)
+    return {"deleted": name, "revision": d["revision"]}
+
+
+# ---------------------------------------------------------------- finishing
+
+def _own_checks(p, c):
+    """Problems that only this program can see."""
+    out = []
+
+    def add(level, text, file=""):
+        out.append({"level": level, "file": file, "line": 0, "text": text, "builds": "all"})
+
+    for name in export.left_out(p):
+        add("warning", f"{name}: left out of the add-on, because only these kinds of files belong in one: {', '.join(store.TEXT_FILES + store.OTHER_FILES)}")
+    game = p.data["game"]
+    for item in p.data["items"]:
+        s, cls, folder = item["settings"], item["class"], store.item_folder(item)
+        views = ("first", "third") if item["kind"] == "weapon" else ("entity",)
+        for note in dict.fromkeys(n for v in views for n in scene.build(c, item, v)["notes"]):
+            add("warning", f"{cls}: {note}")
+        models = [s["view_model"], s["world_model"], s["throw_model"]] if item["kind"] == "weapon" else [s["model"]]
+        models += [x["settings"]["model"] for parts in item["parts"].values() for x in parts if x["type"] == "model"]
+        for path in dict.fromkeys(m for m in models if m):
+            source = c.find(path)
+            if source is None:
+                add("warning", f"{cls}: {path} was not found on this computer")
+            elif source.name != content_module.HL2 and (note := c.note(source, path)):
+                add("warning", f"{cls}: {path} is {note}")
+        if item["kind"] == "weapon":
+            if s["hold_type"] in NEW_HOLD_TYPES and game != "gmod13":
+                add("error", f"{cls}: the hold type {s['hold_type']} exists only in GMod 13")
+            if look.uses_hands(s["view_model"]) and game != "gmod13":
+                add("warning", f"{cls}: view models named c_... have no arms, and only GMod 13 adds them. Use one named v_...")
+            for sound in dict.fromkeys(x for x in (s["fire_sound"], s["throw_sound"] if s["throw_model"] else "") if x):
+                if not c.has_sound(sound):
+                    add("warning", f"{cls}: the sound {sound} was not found on this computer")
+            if s["clip_size"] > 0 and s["ammo"] == "none":
+                add("warning", f"{cls}: it has a magazine but ammo is \"none\", so it can never reload")
+            if s["clip_size"] > 0 and s["start_ammo"] < 1:
+                add("warning", f"{cls}: it has a magazine but start_ammo is {s['start_ammo']}, so players start without ammo")
+            source = c.find(s["view_model"])
+            if source and source.name == content_module.CSS and not s["view_flip"]:
+                add("warning", f"{cls}: Counter-Strike view models are left-handed, view_flip is probably needed")
+        table = "SWEP" if item["kind"] == "weapon" else "ENT"
+        own_settings = set(re.findall(r"^((?:SWEP|ENT)\.[\w.]+)", export.settings_lua(item, "", game), re.M))
+        for name in p.files():
+            if name.lower().startswith(folder + "/") and name.lower().endswith(".lua"):
+                code = (p.source / name).read_text(encoding="utf-8", errors="replace")
+                for f in sorted(set(re.findall(r"function\s+(?:SWEP|ENT)[:.](\w+)", code)) & LOOK_FUNCTIONS):
+                    if not re.search(rf"=\s*(?:SWEP|ENT)\.{f}\b", code):
+                        add("warning", f"{f} is also in look.lua when parts or moved models need it, and the one that loads last wins. To use both, put "
+                            f"include( \"look.lua\" ) first, keep the old one with local Old = {table}.{f}, and call it in yours.", name)
+                for key in sorted(set(re.findall(r"^((?:SWEP|ENT)\.[\w.]+)[ \t]*=", code, re.M)) & own_settings):
+                    add("warning", f"{key} is a setting of this program. Setting it here as well makes the setting in the window useless.", name)
+    build = _build(p.data)
+    if game == "gmod10" and build is not None and build < 28 and any(look.needs_look_code(c, i) for i in p.data["items"]):
+        add("error", f"attached parts and moved, resized or hidden models need build v28 or later, but the chosen game is v{build}")
+    allowed = {"gmod10": (44, (7, 2)), "gmod12": (48, (7, 4)), "gmod13": (48, (7, 4))}[game]
+    too_new = "warning" if game == "gmod13" else "error"
+    reads = "the game's own files go only up to" if game == "gmod13" else f"{fields.GAMES[game]} reads only up to"
+    for name in p.files():
+        small = name.lower()
+        is_text = small.endswith(".vmt") or content_module.SOUND_LIST.fullmatch(small)
+        if not is_text and not small.endswith((".mdl", ".vtf")):
+            continue
+        data = (p.source / name).read_bytes()
+        try:
+            if is_text:
+                keyvalues.parse(data.decode("utf-8", "replace"))
+            elif small.endswith(".mdl"):
+                version, = struct.unpack_from("<i", data, 4)
+                if data[:4] != b"IDST" or not 0 < version < 100:
+                    raise ValueError("not a model")
+                if version > allowed[0]:
+                    add(too_new, f"model version {version}, but {reads} {allowed[0]}", name)
+                if 44 <= version <= 49:  # the versions that this program can read
+                    mdl.Mdl(data).pose()
+            else:
+                version = vtf.info(data)[0]
+                if tuple(int(x) for x in version.split(".")) > allowed[1]:
+                    add(too_new, f"texture version {version}, but {reads} {allowed[1][0]}.{allowed[1][1]}", name)
+                vtf.check(data)
+        except content_module.DAMAGE:
+            add("error", "this file is damaged or not what its name says", name)
+    return out
+
+
+def _check(p, c, folder):
+    uses_looks = any(look.needs_look_code(c, i) for i in p.data["items"])
+    problems, builds = help.check(folder, p.data["game"], uses_looks, _build(p.data))
+    problems = _own_checks(p, c) + problems
+    problems.sort(key=lambda x: x["level"] != "error")
+    return {"ok": not any(x["level"] == "error" for x in problems), "errors": sum(x["level"] == "error" for x in problems),
+            "warnings": sum(x["level"] == "warning" for x in problems), "checked_for": builds, "problems": problems,
+            "note": "The check reads the files. It does not run the game, so this is not proof that the add-on works there."}
+
+
+@action
+def make_addon(project: str) -> dict[str, Any]:
+    """Write the finished add-on folder and check it, for the exact build of the chosen game or for the oldest and newest build of the version.
+    The folder belongs in garrysmod/addons of the game; put_into_game does that. Fix every error, and fix or explain every warning."""
+    p = Project(project)
+    c = _content(p)
+    files = export.files(p, c)
+    folder = export.build(p, files)
+    result, other = _check_files(p, c, files), export.not_ours(folder, files)
+    for name in other[:20]:
+        result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"not from this program: {name}. It lay in the folder "
+                                   "for the finished add-on already. Delete it, or read it before you copy anything from there into a game."})
+    if other[20:]:
+        result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"and {len(other) - 20} more files that are not from this program"})
+    result["warnings"] += min(len(other), 21)
+    return {**result, "folder": str(folder), "files": sorted(files)}
+
+
+@action
+def check_addon(project: str) -> dict[str, Any]:
+    """Check the add-on for its game version: unknown or too new functions, wrong folders, missing models, and settings that do not fit together. Does not touch the finished folder."""
+    p = Project(project)
+    c = _content(p)
+    return _check_files(p, c, export.files(p, c))
+
+
+def _check_files(p, c, files):
+    """The check looks at a folder with these files only. In the finished folder there can be files from somebody else."""
+    with tempfile.TemporaryDirectory(prefix="gmod_studio_plus_") as folder:
+        for name, data in files.items():
+            target = Path(folder) / p.name / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return _check(p, c, Path(folder) / p.name)
+
+
+@action
+def put_into_game(project: str, user_agreed: bool = False, by: str = "agent") -> dict[str, Any]:
+    """Put the finished add-on into the addons folder of the chosen game (choose_game), or update it there. This changes the user's game folder,
+    so ASK THE USER FIRST and name the game; call it with user_agreed = true only after they said yes to exactly this. It never starts or closes the game.
+    It writes only into its own folder studio_<project> and leaves alone what others put or changed there. Tell the user the text in "next"."""
+    p = Project(project)
+    game = _game_folder(p, user_agreed, by)
+    c = _content(p)
+    files = export.files(p, c)
+    checked = _check_files(p, c, files)
+    if checked["errors"]:
+        raise StudioError(f"the add-on still has {checked['errors']} errors, so nothing was put into the game. First: "
+                          + "; ".join(x["text"] for x in checked["problems"][:3]))
+    done = install.put(game["folder"], p.name, files, str(p.folder))
+    return {**done, "game": game["version"], "warnings": checked["warnings"], "next": install.how_to_reload(game, done["new"])}
+
+
+@action
+def take_out_of_game(project: str, game_folder: str = "", user_agreed: bool = False, by: str = "agent") -> dict[str, Any]:
+    """Take the add-on out of a game again. Removes only files that this program put there and that nobody changed since.
+    game_folder is from list_installed; it may be empty if the add-on is in only one game. ASK THE USER FIRST, as for put_into_game."""
+    if not game_folder:
+        places = install.installed(project)
+        places = [i["game_folder"] for i in places if i["there"]] or [i["game_folder"] for i in places]
+        if not places:
+            raise StudioError("this program did not put this add-on into any game, so there is nothing to take out")
+        if len(places) > 1:
+            raise StudioError(f"say with game_folder which one you mean: {', '.join(places)}")
+        game_folder = places[0]
+    _agreed(user_agreed, by, f"{Path(game_folder) / 'addons'}")
+    done = install.take_out(game_folder, project)
+    return {**done, "game": game_folder, "next": "If the game is running, the add-on is really gone only after the game was started again."}
+
+
+@action
+def list_installed(project: str = "") -> list[dict[str, Any]]:
+    """Which add-ons did this program put into which games? project may be empty for all."""
+    return install.installed(project)
+
+
+def _game_folder(p, user_agreed, by):
+    chosen = _target(p.data)
+    if not chosen:
+        raise StudioError("choose an installed game for this add-on first (list_games, choose_game)")
+    if chosen["problem"]:
+        raise StudioError(f"{chosen['problem']}. Choose the game again.")
+    _agreed(user_agreed, by, f"{Path(chosen['folder']) / 'addons'} of {chosen['version']}")
+    return install.check_game(chosen["folder"], p.data["game"])
+
+
+def _agreed(user_agreed, by, folder):
+    if by == "agent" and user_agreed is not True:
+        raise StudioError(f"this changes the folder {folder}. Ask the user first. When they said yes, call it again with user_agreed = true.")
+
+
+# ---------------------------------------------------------------- help and settings
+
+@action
+def list_help(game: str = "", project: str = "") -> list[dict[str, Any]]:
+    """List the built-in reference pages. game: "gmod10", "gmod12", "gmod13", "gmod9" or empty for all. With project: the pages for its game and exact build."""
+    d = Project(project).data if project else None
+    return help.pages(d["game"], _build(d)) if d else help.pages(game)
+
+
+@action
+def read_help(page: str) -> str:
+    """Read one reference page, for example "weapons-entities-tools" or "functions-gmod10". list_help shows them all. For old versions trust these pages more than your memory, which is mostly about GMod 13."""
+    return help.read(page)
+
+
+@action
+def search_help(words: str, game: str = "") -> list[dict[str, Any]]:
+    """Search the reference pages and the template code for lines that contain all words."""
+    return help.search(words, game)
+
+
+@action
+def find_function(name: str, game: str = "", project: str = "") -> dict[str, Any]:
+    """Does a Lua function, method or hook exist in "gmod10", "gmod12" or "gmod13", since which build, and what to use instead? Example: "ents.Create", "SetModelScale".
+    Give game, or project to ask for the game and the exact build that the add-on is made for."""
+    if not project:
+        return help.lookup(name, game)
+    d = Project(project).data
+    return help.lookup(name, game or d["game"], _build(d) if game in ("", d["game"]) else None)
+
+
+@action
+def program_status() -> dict[str, Any]:
+    """Show which installed games were found (their models are used in the preview), the program's settings and where projects are stored."""
+    found = {}
+    for g in content_module.games():
+        found[g.name] = found.get(g.name, 0) + sum(len(a.files) for a in g.archives)
+    return {"games": [{"name": n, "files": c, "note": content_module.NOTES.get(n, "")} for n, c in found.items()],
+            "settings": config.load(), "projects_folder": str(config.projects_folder())}
+
+
+@action
+def change_program_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """Change the program's own settings: author (text), content_folders, steam_folders and game_folders (lists of full folder paths),
+    projects_folder ("projects", or the full path of a folder outside of the program)."""
+    settings = dict(settings)
+    for key, value in settings.items():
+        want_list = isinstance(config.DEFAULTS.get(key), list)
+        # A remembered game may be gone, so only folders that are new in the list must exist.
+        if want_list and not (isinstance(value, list) and all(isinstance(v, str) and (v in config.load()[key] or config.full_path(v).is_dir()) for v in value)):
+            raise StudioError(f"{key} must be a list of folders that exist")
+        if not want_list and not isinstance(value, str):
+            raise StudioError(f"{key} must be text")
+        if key == "projects_folder" and value != config.DEFAULTS[key]:
+            folder = config.full_path(value)
+            if config.PROGRAM in (folder.resolve(), *folder.resolve().parents):  # git would not ignore it there, and the next version of the program neither
+                raise StudioError('projects_folder must be "projects" or a folder outside of the program')
+            folder.mkdir(parents=True, exist_ok=True)  # before it is saved: with a folder that cannot be used, no project would open any more
+            settings[key] = str(folder)
+    config.save(settings)
+    content_module.forget_games()
+    return program_status()
+
+
+def run(name, arguments, by):
+    """Call one action by its name. Raises StudioError with a text for the person or the agent."""
+    if name not in ACTIONS:
+        raise StudioError(f"unknown action {name!r}")
+    function = ACTIONS[name]
+    known = inspect.signature(function).parameters
+    wrong = set(arguments) - set(known) | ({"by"} & set(arguments))
+    if wrong:
+        raise StudioError(f"{name} does not know: {', '.join(sorted(wrong))}")
+    fields.whole(json.dumps(arguments, ensure_ascii=False, default=str), "a text")
+    if name in CHANGES:
+        arguments = {**arguments, "by": by}
+    try:
+        inspect.signature(function).bind(**arguments)
+    except TypeError as e:
+        raise StudioError(f"{name}: {e}") from None
+    try:
+        return function(**arguments)
+    except OSError as e:
+        raise StudioError(f"{e.strerror}: {e.filename}" if e.strerror and e.filename else str(e)) from e
+    except mdl.ModelError as e:
+        raise StudioError(str(e)) from e

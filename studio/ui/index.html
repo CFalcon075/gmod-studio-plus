@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GMod Studio Plus</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "/vendor/three/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <label class="open">Add-on <select id="projects"></select></label>
+  <button id="new-project">New add-on</button>
+  <div class="switch" id="game" role="group" aria-label="Game version"></div>
+  <button id="installed"></button>
+  <span class="space"></span>
+  <button id="undo">Undo</button>
+  <button id="help">Help pages</button>
+  <button id="make" class="main">Make add-on</button>
+</header>
+<main>
+  <nav id="list" aria-label="Weapons, entities and parts"></nav>
+  <section id="middle">
+    <div class="tabs" id="views" role="tablist"></div>
+    <div id="stage">
+      <canvas id="canvas" aria-label="3D preview"></canvas>
+      <div id="crosshair" aria-hidden="true"></div>
+      <div class="tools" id="tools" role="group" aria-label="What the arrows do"></div>
+      <ul id="notes"></ul>
+      <p id="hint"></p>
+    </div>
+    <div id="code" hidden>
+      <div class="code-bar"><label>File <select id="files"></select></label><button id="new-file">New file</button><button id="import-file">Add a file from this computer</button>
+        <span class="space"></span><span id="code-state"></span><button id="save-file" class="main">Save</button></div>
+      <textarea id="editor" spellcheck="false" aria-label="Contents of the file"></textarea>
+    </div>
+    <div id="welcome" hidden></div>
+  </section>
+  <aside id="form" aria-label="Settings"></aside>
+</main>
+<footer><span id="status">Starting</span><span class="space"></span><button id="stop" class="link" hidden>Stop the program</button><button id="agent" class="link"></button></footer>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

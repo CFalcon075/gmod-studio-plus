@@ -1,0 +1,73 @@
+# Your own work and settings. They stay on your computer.
+/projects/
+/settings.json
+/installed.json
+/installed.lock
+/settings.lock
+/problems.txt
+/.mcp.json
+/.window/
+
+# Python and its packages
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Logs, caches and leftovers
+*.log
+*.tmp
+*.bak
+.cache/
+.pytest_cache/
+Thumbs.db
+.DS_Store
+
+# Keys, tokens and passwords, for example for Meshy
+.env
+.env.*
+*.key
+*.pem
+*token*.txt
+*token*.json
+*secret*.txt
+*secret*.json
+*credential*
+*password*
+
+# Settings of editors and agents
+.claude/
+.vscode/
+.idea/
+
+# Files from games, add-ons and model programs. They belong to other people, so they must never be uploaded.
+*.mdl
+*.vvd
+*.vtx
+*.phy
+*.ani
+*.vtf
+*.vmt
+*.vpk
+*.gma
+*.gcf
+*.bsp
+*.pcf
+*.wav
+*.mp3
+*.ogg
+*.dll
+*.exe
+*.so
+*.dem
+*.smd
+*.dmx
+*.glb
+*.gltf
+*.fbx
+*.obj
+*.blend
+*.blend1
+*.zip
+*.7z
+*.rar

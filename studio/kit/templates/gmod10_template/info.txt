@@ -1,0 +1,11 @@
+"AddonInfo"
+{
+	"name"			"GMod 10 Template"
+	"version"		"1.0"
+	"up_date"		"23 December 2026"
+	"author_name"	"Your name"
+	"author_email"	""
+	"author_url"	""
+	"info"			"Template weapon, entity and tool for GMod 10. Works from build v4."
+	"override"		"0"
+}

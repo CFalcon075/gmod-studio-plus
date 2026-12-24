@@ -1,0 +1,137 @@
+# GMod Studio Plus
+
+A desktop program that makes add-ons for **GMod 10** (2006 to 2007), **GMod 12** (2010 to 2012) and **GMod 13**, today's Garry's Mod.
+
+It makes weapons (SWEP) and entities (SENT). You can work in a window with a 3D preview, an AI agent can work through MCP tools, or both can work on the same add-on at the same time.
+
+This is an early version. **No add-on made with it has been tried in a real game yet**, see [Not tested](#not-tested).
+
+## What you need
+
+- Windows 10 or 11. There is a start file for Linux too, but nobody has tried it yet.
+- [Python](https://www.python.org/downloads/) 3.12 or newer, the 64-bit version.
+- On Windows the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which shows the window. Windows 11 has it, and most Windows 10 computers too. Without it the program opens in your web browser.
+- For pictures of models: at least one Source game in Steam, best Half-Life 2 or Garry's Mod. The program reads the models, materials and sounds from there. This repository has no game files in it.
+
+## Start
+
+1. Download this repository ("Code", then "Download ZIP") and unpack it, or clone it.
+2. Windows: double-click `start_studio.bat`. Linux: run `sh start_studio.sh` in the folder.
+
+The first start downloads the Python packages (about 17 MB on Windows, about 226 MB on Linux) into the folder `.venv`. If the window cannot open, the program uses your web browser and writes the reason into `problems.txt`. In the browser, "Stop the program" at the bottom ends it. It also ends by itself when the page has been closed for half an hour.
+
+## What it can do
+
+- Start a weapon or entity from starter code for GMod 10, 12 or 13. Switching the version later also switches the starter code that nobody changed.
+- Change how it looks: model in your hands and model that others see, position, angle, size, view FOV, and attached models, glows and texts. Drag the coloured arrows or type numbers.
+- Search the models, materials and sounds of your installed games and show them.
+- Edit the Lua files. `settings.lua` and `look.lua` are written by the program, your own code goes into `shared.lua`, `init.lua` and `cl_init.lua`.
+- Look things up in built-in help pages with the functions of each game version.
+- Find the Garry's Mod games on your computer and recognise their exact version, for example v139. "Choose your game" makes the add-on for exactly that version.
+- Write the finished add-on folder and check it for functions that the chosen version, or your exact build, does not have.
+- Put the finished add-on into the chosen game with a button, update it there, and take it out again.
+- Take back the last 100 changes, also the ones an agent made.
+
+Not in it yet: making new models with Blender or Meshy, and a live link to the running game.
+
+## Connect an AI agent
+
+In the window click "Connect an AI agent" at the bottom right. In short: open this folder in the Code tab of the Claude desktop app and say what you want. The start of the window writes the file `.mcp.json` for this. Any other program that speaks MCP can start `studio_mcp.py` with the Python in `.venv`.
+
+The agent has the same actions as the window, because both call the same functions in `studio/actions.py`.
+
+## The exact version of a game
+
+The main sign is the day on which `garrysmod/bin/server.dll` and `client.dll` were made, compared with the release dates in `studio/builds.json`. `changelog.txt` and `steam.inf` are only extra signs, because the changelog was not updated after v129. Today's Garry's Mod names its version in `steam.inf`. The window always shows what the answer is based on and how sure it is. If the day lies between two builds, it names both and works with the older one.
+
+Games are found in Steam and in folders such as Desktop, Documents, Downloads and Games. For any other place, give the folder.
+
+## Put an add-on into a game
+
+- It goes into its own folder, `garrysmod/addons/studio_<name>`. Other add-ons are not touched.
+- The program only replaces or removes files that it wrote itself. It knows them from its own list (`installed.json`) and from the marker file `gmod_studio_plus.json` in the folder. A file that somebody changed or added there is left alone and named.
+- An add-on with errors is not put in.
+- An agent is told to ask you first. The program cannot check whether it really did, so also use the permission questions of your AI program.
+- The program never starts or closes a game.
+- Afterwards it says how the game reads the files again. A new add-on needs a new start of the game. After an update GMod 13 should read changed files by itself, and from v39 on there are the console commands `lua_reloadents` and `lua_reloadents_cl`.
+
+## Not tested
+
+- The add-ons in a real game, in none of the three versions. The code is checked against the documentation of those versions and, for GMod 13, against the game's own Lua files, but nobody has run it there yet.
+- Putting an add-on into a real game, and whether the running game then reads everything again.
+- Recognising a real GMod 10 or 11. Only v139 and today's Garry's Mod were tried with real files; the others were tried with made-up ones.
+- Linux.
+- Hiding the view model in GMod 10 uses a trick that is only known from GMod 12.
+
+## Limits
+
+- The preview shows the first pose of an animation and simple light. Colours and light in the game are different.
+- A view model has no size setting, because it would change nothing: it sits right in front of the eye, so bigger and further away look the same. Use View FOV or move it.
+- Models made for newer games do not load in GMod 10. The check reports them.
+
+## Safety
+
+- The window's web server answers only this computer, and only with a secret that is new at every start.
+- Game folders are only read, except when you put an add-on into a game or take it out. See above for the rules.
+- Everything else is written in the program's folder: `projects/`, `settings.json`, `settings.lock`, `installed.json`, `installed.lock`, `problems.txt`, `.window/`, `.mcp.json` and `.venv/`. Git ignores all of these. If you set another folder for the projects, it must be outside of the program. Each check uses a folder in the system's temporary folder and removes it again.
+- A project folder from somebody else can be hostile. The program checks everything it reads from it, follows no links in it and never writes outside of it. Damaged files are named instead of read. "Make add-on" warns if there are files in the finished folder that the program did not write. But the add-on that comes out holds that person's Lua code, and your game would run it. Read all of it before you put it into a game, or only open projects from people you trust.
+- Code from other people's add-ons can be hostile too. This program never runs Lua. Only `test_game_code.py` does, and only with code that the program wrote.
+
+## Where things are
+
+| Place | What |
+| --- | --- |
+| `projects/<name>/` | One add-on: `project.json` (settings and parts), `source/` (your files), `history/` (for undo) |
+| `projects/<name>/built/<game>/` | The finished add-on. Use the button, or copy it into `garrysmod/addons` yourself |
+| `settings.json` | Author name and game folders. Appears after the first change |
+| `installed.json` | What was put into which game. Do not delete it while add-ons are in a game, or the program cannot take them out |
+| `studio/` | The program |
+| `studio/kit/` | Copy of the old GMod kit for GMod 9 to 12: help pages, templates, an example and the checker. The author renews it from the kit's own folder with `tools/update_kit.py` |
+| `studio/gmod13/`, `studio/templates/gmod13/`, `studio/check13.py` | The same for GMod 13. `tools/update_gmod13_names.py` renews the list of functions from the wiki and the installed game |
+| `tests/` | The tests |
+
+Every operation belongs in `studio/actions.py`. It then appears as an MCP tool by itself, and the window calls it with `call('name', {...})`.
+
+## Tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests
+```
+
+- `test_studio.py`: numbers, projects, undo, two programs at once, finished add-ons, the window's web server.
+- `test_mcp.py`: starts the MCP server as a program and makes a complete weapon through it.
+- `test_games.py`: made-up game folders. Recognises their versions, puts add-ons in and takes them out, with foreign folders, links and changed files. No real game folder is touched.
+- `test_strangers.py`: project folders that try to write, delete, start or connect to something else, damaged files, and a full disk or a crash at every single step of putting an add-on in and taking it out.
+- `test_game_code.py`: runs the written Lua in the Lua engine of the installed Garry's Mod and compares every position with the preview. The game itself is not started.
+
+Without Half-Life 2 and Garry's Mod some tests are skipped, and the others do not count models and sounds that were not found.
+
+## Licence
+
+[MIT](LICENSE). It covers only the code and texts made for this program. The old GMod kit in `studio/kit/` is by the same author and under the same MIT licence. The licence does not cover the packages and sources below, nor anything that belongs to Valve, to Facepunch or to the authors of other add-ons. Garry's Mod, Half-Life 2 and Counter-Strike belong to their owners. This program is not made or approved by them.
+
+### Other people's work
+
+In this repository:
+
+- [three.js](https://threejs.org) r188, unchanged, MIT licence, in `studio/ui/vendor/three/` with its licence file.
+- The code that draws models on weapons (`studio/templates/look.lua`, `studio/templates/gmod13/look.lua`, parts of `studio/export.py`) follows the base code of the [SWEP Construction Kit](https://github.com/Clavus/SWEP_Construction_Kit) by Clavus, and some lines are the same. That kit has no licence file; its code says "Available for public use". The names of the look settings follow it too, so that its users find their way.
+- The 5 x 7 letters in `studio/render.py` are a widely used display font, the same table as in [SparkFun's Nokia 5110 example](https://github.com/sparkfun/GraphicLCD_Nokia_5110) (MIT, Copyright (c) 2016 SparkFun Electronics).
+- The function list for GMod 9 in `studio/kit/` comes from the [GMod 9 Lua docs](https://github.com/gmod9/lua-docs) (WTFPL).
+
+Downloaded at the first start, not in this repository. `requirements.txt` has the exact list:
+
+| Licence | Packages |
+| --- | --- |
+| MIT or MIT-0 | mcp, pydantic, anyio, attrs, bottle, cffi, clr-loader, h11, jsonschema, proxy-tools, pyjwt, pythonnet, qtpy, referencing, rpds-py, truststore, typing-inspection and others |
+| BSD | pywebview, click, httpcore2, httpx2, idna, pycparser, sse-starlette, starlette, uvicorn, on Linux PyQt6-sip, and others |
+| Apache 2.0 (some also BSD) | cryptography, opentelemetry-api, packaging, python-multipart |
+| Python licence (PSF) | pywin32, typing-extensions |
+| LGPL 3.0, only on Linux | the Qt libraries |
+| GPL 3.0, only on Linux | PyQt6 and PyQt6-WebEngine, which show the window there. Whoever passes on a ready-made Linux package with them inside must follow the GPL |
+
+Facts, such as names of functions and dates, were looked up here. No code was taken from these:
+
+- [wiki.facepunch.com/gmod](https://wiki.facepunch.com/gmod/) and the Lua files of the installed game, for the names in GMod 13.
+- The changelogs at [archive.flatgrass.net](https://archive.flatgrass.net/), for the dates of the builds.
+- The old wiki and the other sources in [studio/kit/docs/sources.md](studio/kit/docs/sources.md).

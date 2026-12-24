@@ -1,0 +1,11 @@
+"AddonInfo"
+{
+	"name"			"Bounce Pad Kit"
+	"version"		"1.0"
+	"up_date"		"23 December 2026"
+	"author_name"	"Example Mod"
+	"author_email"	""
+	"author_url"	""
+	"info"			"Bounce pads, a tool to place them, and a gun that pushes things away. For GMod 10 (build v15 or later), 11 and 12."
+	"override"		"0"
+}
