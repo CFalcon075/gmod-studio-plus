@@ -43,6 +43,8 @@ def full_path(path):
 @contextmanager
 def lock(path):
     """Only one program at a time may change a project, the settings or the list of installed add-ons. The system frees the lock if a program crashes."""
+    if is_link(path):  # opening it would make a file at the other place
+        raise StudioError(f"{path} is a link to another place. This program does not write through links.")
     with open(path, "a+b") as f:
         deadline = time.monotonic() + 10
         while True:
@@ -78,13 +80,24 @@ def read(path):
             time.sleep(0.02)
 
 
+def pieces(data):
+    """The content of a file, given as bytes or as the path of another file, in pieces. One file of an imported add-on can be larger than the memory."""
+    if isinstance(data, bytes):
+        yield data
+        return
+    with open(data, "rb") as f:
+        while piece := f.read(1 << 20):
+            yield piece
+
+
 def write(path, data):
-    """Write a file in one step, so that nobody ever reads half of it."""
+    """Write a file in one step, so that nobody ever reads half of it. data: see pieces()."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.unlink(missing_ok=True)  # never write into something that is there already, it could be a link
     try:
-        temporary.write_bytes(data)
+        with open(temporary, "wb") as f:
+            f.writelines(pieces(data))
         for attempt in range(50):
             try:
                 os.replace(temporary, path)

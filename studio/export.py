@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from . import look
+from .config import pieces
 from .fields import StudioError
 from .project import OTHER_FILES, TEXT_FILES, check_name, is_link, item_folder, on_the_list, real_path, takes_more, write
 
@@ -325,9 +326,21 @@ def left_out(project):
     return [n for n in project.files() if not (n.lower().endswith(TEXT_FILES + OTHER_FILES) or more and on_the_list(n.lower()))]
 
 
-def content_of(data):
-    """The bytes of a file in the answer of files()."""
-    return data if isinstance(data, bytes) else data.read_bytes()
+def size_of(data):
+    """The size of a file in the answer of files()."""
+    return len(data) if isinstance(data, bytes) else data.stat().st_size
+
+
+def begins_with(data, file):
+    """Does the content data, from the answer of files(), begin with all that is in this file?"""
+    with open(file, "rb") as f:
+        for piece in pieces(data):
+            there = f.read(len(piece))
+            if there != piece[:len(there)]:
+                return False
+            if len(there) < len(piece):
+                return True
+        return not f.read(1)
 
 
 def files(project, content):
@@ -371,8 +384,8 @@ def build(project, new):
                 folder.rmdir()
                 folder = folder.parent
     for name, data in new.items():
-        file, data = real_path(target, name), content_of(data)
-        if not file.is_file() or file.stat().st_size != len(data) or file.read_bytes() != data:
+        file = real_path(target, name)
+        if not file.is_file() or file.stat().st_size != size_of(data) or not begins_with(data, file):
             write(file, data)
     write(made, ("\n".join(sorted(new)) + "\n").encode("utf-8"))
     return target

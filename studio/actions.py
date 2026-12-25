@@ -23,6 +23,7 @@ STRANGERS = set()  # the actions whose answers hold texts out of other people's 
 VIEW_OF = {"view": "first", "world": "third", "entity": "entity"}
 LOOK_FUNCTIONS = {"ViewModelDrawn", "DrawWorldModel", "GetViewModelPosition", "DrawLook", "PreDrawViewModel"}
 NEW_HOLD_TYPES = {"camera", "magic", "revolver"}  # not in the old games
+MOST_SCRIPTS, LARGEST_MODEL = 20_000_000, 500_000_000  # bytes that the check reads: all scripts together, and one model or texture
 
 
 def action(function):
@@ -604,6 +605,9 @@ def _own_checks(p, c):
         is_text = small.endswith(".vmt") or content_module.SOUND_LIST.fullmatch(small)
         if not is_text and not small.endswith((".mdl", ".vtf")):
             continue
+        if (p.source / name).stat().st_size > LARGEST_MODEL:
+            add("warning", f"larger than {LARGEST_MODEL // 1_000_000} MB, so it was not checked", name)
+            continue
         data = (p.source / name).read_bytes()
         try:
             if is_text:
@@ -626,10 +630,10 @@ def _own_checks(p, c):
     return out
 
 
-def _check(p, c, folder):
+def _check(p, c, folder, too_large):
     uses_looks = any(look.needs_look_code(c, i) for i in p.data["items"])
     problems, builds = help.check(folder, p.data["game"], uses_looks, _build(p.data))
-    problems = _own_checks(p, c) + problems
+    problems = [{"level": "warning", "file": name, "line": 0, "builds": "all", "text": "too large to be checked"} for name in too_large] + _own_checks(p, c) + problems
     problems.sort(key=lambda x: x["level"] != "error")
     return {"ok": not any(x["level"] == "error" for x in problems), "errors": sum(x["level"] == "error" for x in problems),
             "warnings": sum(x["level"] == "warning" for x in problems), "checked_for": builds, "problems": problems,
@@ -642,9 +646,10 @@ def make_addon(project: str) -> dict[str, Any]:
     The folder belongs in garrysmod/addons of the game; put_into_game does that. Fix every error, and fix or explain every warning.
     upload: for an add-on from the Workshop, the commands with which its author puts the new version there. Only the user runs them, never you."""
     p = Project(project)
-    c = _content(p)
-    files = export.files(p, c)
-    folder = export.build(p, files)
+    with config.lock(p.folder / ".building"):  # the person at the window and the agent can ask for it at the same time
+        c = _content(p)
+        files = export.files(p, c)
+        folder = export.build(p, files)
     result, other = _check_files(p, c, files), export.not_ours(folder, files)
     for name in other[:20]:
         result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"not from this program: {name}. It lay in the folder "
@@ -661,7 +666,7 @@ def _upload(p, folder):
     if not old or not old["id"] or p.data["game"] != "gmod13" or not tools:
         return []
     # Between these quotes PowerShell takes everything as it is, only the quotes themselves have to stand there twice. It knows five kinds of them.
-    pack, publish, made, packed = (f"""'{re.sub("(['\u2018-\u201b])", r"\1\1", str(path))}'""" for path in (tools / "gmad.exe", tools / "gmpublish.exe", folder, folder.with_name(f"{folder.name}.gma")))
+    pack, publish, made, packed = (f"""'{re.sub("(['\u2018-\u201b])", r"\1\1", str(path))}'""" for path in (tools / "gmad.exe", tools / "gmpublish.exe", folder, p.folder / f"{p.name}.gma"))
     return [f"& {pack} create -folder {made} -out {packed}", f'& {publish} update -addon {packed} -id {old["id"]} -changes "What is new"']
 
 
@@ -679,10 +684,16 @@ def _check_files(p, c, files):
         root = Path(folder) / p.name
         for place in {(root / name).parent for name in files}:
             place.mkdir(parents=True, exist_ok=True)
+        left, too_large = MOST_SCRIPTS, []
         for name, data in files.items():
             if name.endswith((".lua", ".txt", ".json")):  # the check reads only scripts and the details of the add-on
-                (root / name).write_bytes(export.content_of(data))
-        return _check(p, c, root)
+                size = export.size_of(data)
+                if size > min(left, store.LARGEST_TEXT):
+                    size, data = 0, b""
+                    too_large.append(name)
+                left -= size
+                config.write(root / name, data)
+        return _check(p, c, root, too_large)
 
 
 @action

@@ -112,6 +112,22 @@ class ForeignProject(unittest.TestCase):
             unlink(self.folder / name)
         do("make_addon", project=self.project)
 
+    def test_the_files_of_the_program_are_no_links(self):
+        """Opening a link to a file that is not there would make that file, at the other place."""
+        for name, actions in ((".lock", ["undo"]), (".building", ["make_addon"]), ("project.json", ["get_project", "make_addon", "undo"])):
+            place, away = self.folder / name, self.folder / "away"
+            if place.exists():
+                place.rename(away)
+            link(place, self.victim)
+            with self.subTest(name):
+                self.attempt(*actions)
+                with self.assertRaisesRegex(StudioError, "is a link to another place"):
+                    do(actions[0], project=self.project)
+            unlink(place)
+            if away.exists():
+                away.rename(place)
+        do("make_addon", project=self.project)
+
     def test_preview_and_search_follow_no_links(self):
         (self.victim / "private.vmt").write_text('"UnlitGeneric" { "$basetexture" "private" }')
         (self.victim / "private.wav").write_bytes(b"x")

@@ -1,11 +1,13 @@
 """Finding games, recognising their exact build, and putting add-ons into a game. Everything happens in made-up game folders."""
 
 import calendar
+import io
 import json
 import os
 import struct
 import subprocess
 import sys
+import time
 import unittest
 from datetime import date
 from pathlib import Path
@@ -437,17 +439,19 @@ class PutIntoGame(unittest.TestCase):
         self.put()
         do("write_file", project=self.project, path="lua/autorun/x.lua", text="-- 2")
         do("change_item", project=self.project, settings={"damage": 99})
-        real, calls = Path.write_bytes, []
+        calls = []
 
-        def fails(path, data):
-            if self.folder in path.parents:
-                calls.append(path)
-                if len(calls) == 2:
-                    raise OSError("the disk is full")
-            return real(path, data)
-        with mock.patch.object(Path, "write_bytes", fails), self.assertRaisesRegex(StudioError, "disk is full"):
+        class Full(io.FileIO):
+            def write(self, data):
+                super().write(data[:3])
+                raise OSError("the disk is full")
+
+        def opened(path, mode):
+            calls.append(path)
+            return Full(path, mode) if len(calls) == 2 else open(path, mode)
+        with mock.patch.object(install, "open", opened, create=True), self.assertRaisesRegex(StudioError, "disk is full"):
             self.put()
-        self.assertEqual(len(calls), 2)
+        self.assertEqual((len(calls), calls[0].exists(), calls[1].exists()), (2, True, False))  # no half of a file stays behind
         self.assertTrue(self.put()["written"])
         self.take()
         self.assertEqual(everything(self.game), self.before)
@@ -511,6 +515,15 @@ if ( CLIENT ) then
 end
 """), [])
 
+    def test_code_that_repeats_one_thing(self):
+        """Somebody who wants to keep a program busy writes such files. Twice as much code may take twice as long, but not four times."""
+        for piece, times in (("[", 200_000), ("--[[\n", 100_000), ('\\"', 100_000), ("f( ", 50_000), ("function ", 50_000), ("a, ", 50_000), ("F%d() ", 50_000), ("x:F%d() ", 50_000),
+                             ("ent:GetColor( ", 20_000), ("timer.Simple( ", 20_000), ('AddCSLuaFile( "%d.lua" ) ', 20_000)):
+            with self.subTest(piece):
+                begun = time.perf_counter()
+                self.problems("".join(piece.replace("%d", str(n)) for n in range(times)))
+                self.assertLess(time.perf_counter() - begun, 15)
+
     def test_missing_client_file(self):
         p = new_project("gmod13")
         do("write_file", project=p, path="lua/weapons/test_thing/init.lua", text='include( "shared.lua" )\n')
@@ -543,7 +556,7 @@ end
 
     def test_false_alarms_that_real_addons_showed(self):
         for code in ('local smoke = self.emitter:Add( "effects/spark", Vector() )\nsmoke:SetColor( 255, 255, 255, 255 )', "self.particle:SetColor( 20, 255, 80, 255 )",
-                     "local t = { skin = ent:GetSkin(), color = ent:GetColor(), 5 }", "local t = { origin = pos, color = self:GetColor() }",
+                     "local t = { skin = ent:GetSkin(), color = ent:GetColor(), 5 }", "local c, m = ent:GetColor(), ent:GetMaterial()", "local t = { origin = pos, color = self:GetColor() }",
                      'print( "one \\z\n\t( two \\z  \n\n  three" )', 'print( "C:\\\\z" )', 'SWEP.Spawnable = true\nSWEP.AdminSpawnable = true'):
             self.assertEqual(self.problems(code), [], code)
         for code, word, line in (("local ent = ents.Create( self.ClassName )\nent:SetColor( 0, 0, 0, 255 )", "one colour", 2), ("r, g, b, a = ent:GetColor()", "one colour", 1),

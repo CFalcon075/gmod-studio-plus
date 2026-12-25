@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -154,7 +155,11 @@ class Handler(BaseHTTPRequestHandler):
         if length > 5_000_000:
             return self._json({"error": "this request is too large"}, 413)
         request = json.loads(self.rfile.read(length))
-        result = actions.run(request["action"], request.get("arguments", {}), "you")
+        self.server.busy.add(self)
+        try:
+            result = actions.run(request["action"], request.get("arguments", {}), "you")
+        finally:
+            self.server.busy.discard(self)
         if isinstance(result, bytes):
             return self._send(200, "image/png", result)
         self._json({"result": result})
@@ -184,10 +189,17 @@ class Handler(BaseHTTPRequestHandler):
             print("problem:", text % values, file=sys.stderr)
 
 
+def finish(server, seconds=600):
+    """Before the program ends: wait for what it is still doing, so that for example half of an imported add-on does not stay behind."""
+    end = time.monotonic() + seconds
+    while server.busy and time.monotonic() < end:
+        time.sleep(0.05)
+
+
 def start(port=0, loud=False):
     """Start in the background. Returns (server, address to open). server.stop is set when the page asks to end the program, server.asked when it asks for anything."""
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.daemon_threads = True
+    server.daemon_threads, server.busy = True, set()
     server.secret, server.loud, server.stop, server.asked = secrets.token_urlsafe(24), loud, threading.Event(), False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}/#{server.secret}"

@@ -74,6 +74,7 @@ class Checker(Report):
         self.defined_globals, self.defined_methods, self.defined_libraries = set(), set(), set()
         self.entity_functions = set()  # function ENT:Name, without the hooks the game calls
         self.asks_for_wiremod = False
+        self.similar = {}  # unknown constant: a known one with nearly the same name
 
     def missing_from_game_list(self):
         """Names that a dated function list from inside the game does not have: {name: build of that list}."""
@@ -161,30 +162,36 @@ class Checker(Report):
                         self.defined_globals.add(name)
                         self.defined_libraries.add(name)
 
+    # Both are asked for one name after the other, and a list can have thousands. So they remember the list that they looked at last.
+
     @staticmethod
     def is_assigned(f, i):
         """True for a and b in 'a = 1' and in 'a, b = 1, 2'."""
-        i += 1
-        while f.text(i) == ",":
-            i += 1
-            while f.is_name(i) or f.text(i) == ".":
-                i += 1
-        return f.text(i) == "=" and f.text(i + 1) != "="
+        first, end = f.assigned
+        if not first < i < end or f.text(i + 1) != ",":
+            first, end = i, i + 1
+            while f.text(end) == ",":
+                end += 1
+                while f.is_name(end) or f.text(end) == ".":
+                    end += 1
+            f.assigned = first, end
+        return f.text(end) == "=" and f.text(end + 1) != "="
 
     @staticmethod
     def is_parameter_or_local(f, i):
         """True for names in 'local a, b' and in 'function( a, b )'."""
-        j = i - 1
-        while f.is_name(j) or f.text(j) == ",":
+        (last, answer), j = f.parameter, i - 1
+        while j != last and (f.is_name(j) or f.text(j) == ","):
             j -= 1
-        if f.text(j) in ("local", "for"):
-            return True
-        if f.text(j) != "(":
-            return False
-        j -= 1
-        while f.is_name(j) or f.text(j) in (".", ":"):
-            j -= 1
-        return f.text(j) == "function"
+        if j != last:
+            answer = f.text(j) in ("local", "for")
+            if f.text(j) == "(":
+                j -= 1
+                while f.is_name(j) or f.text(j) in (".", ":"):
+                    j -= 1
+                answer = f.text(j) == "function"
+        f.parameter = i, answer
+        return answer
 
     # -- Lua code
 
@@ -273,8 +280,9 @@ class Checker(Report):
         """ACT_VM_RELOAD and friends. An unknown one is nil, and Lua does not complain about that."""
         seen = self.constants.get(name)
         if seen is None and CONSTANT.fullmatch(name) and name.split("_")[0] in self.constant_prefixes:
-            close = difflib.get_close_matches(name, self.constants, 1, 0.8)
-            hint = f" Did you mean {close[0]}?" if close else " Look for the right name in tools/data/old_constants.json."
+            if name not in self.similar:  # looking for one is slow
+                self.similar[name] = difflib.get_close_matches(name, self.constants, 1, 0.8) if len(self.similar) < 200 else []
+            hint = f" Did you mean {self.similar[name][0]}?" if self.similar[name] else " Look for the right name in tools/data/old_constants.json."
             self.add("WARNING", f, line, f"{name}: this constant is not in the list of GMod 12, so it is most likely nil.{hint} [GAME v139]")
         elif seen and "_" in name and seen.startswith("v"):
             self.since(int(seen[1:]), name, f, line)
@@ -366,11 +374,11 @@ class Checker(Report):
 
             if before == ":":
                 receiver = owner.lower()
-                if t == "SetColor" and len(args) == 1:
+                if t == "SetColor" and len(args) == 1 and self.target < 139:
                     entity_like = receiver in ("self", "ent", "entity", "prop", "weapon", "owner", "ply", "pl", "player", "vehicle", "ragdoll")
-                    message = "SetColor with one colour table is the GMod 13 form. On entities use ent:SetColor( r, g, b, a ). [L13]"
+                    message = "SetColor with one colour table: the game's own files know it on v139, nobody knows since when. ent:SetColor( r, g, b, a ) works on every build. [GAME v139]"
                     if receiver not in effect_vars | panel_vars:  # menu panels do take a colour table
-                        (error if entity_like else warn)(i, message)
+                        (error if entity_like and self.target < 92 else warn)(i, message)  # some Toybox scripts do it, and Toybox came with v92
                 elif t == "GetColor" and not args and owner:
                     if f.text(i + 3) == "." and f.text(i + 4) in ("r", "g", "b", "a"):
                         error(i, "GetColor() returns four numbers, not a table: local r, g, b, a = ent:GetColor(). [L13]")
@@ -579,6 +587,7 @@ class Checker(Report):
 
     def check_includes(self, root, files):
         """include() and AddCSLuaFile() must point to a file next to this one or below lua/."""
+        sent = {text.replace("\\", "/").lower().split("/")[-1] for f in files.values() for text in calls_with_string(f, "AddCSLuaFile")}
         for name, f in files.items():
             here = (root / name).parent
             for call in ("include", "AddCSLuaFile"):
@@ -588,9 +597,8 @@ class Checker(Report):
                         level = "ERROR" if "/" not in text or text.startswith("lua/") else "WARNING"
                         self.add(level, f, f.tokens[i].line, f'{call}( "{text}" ): no such file in this add-on. The path starts at this file\'s folder or at lua/.')
             if name.startswith("lua/autorun/client/") or name.startswith("lua/autorun/cl_"):
-                base = name[len("lua/"):]
-                if not any(s.replace("\\", "/").lower().endswith((base, name.split("/")[-1])) for g in files.values() for s in calls_with_string(g, "AddCSLuaFile")):
-                    self.add("WARNING", name, 0, f'Add AddCSLuaFile( "{base}" ) in a server or shared autorun file, so that players on a server get it. [unverified]')
+                if name.split("/")[-1].lower() not in sent:
+                    self.add("WARNING", name, 0, f'Add AddCSLuaFile( "{name[len("lua/"):]}" ) in a server or shared autorun file, so that players on a server get it. [unverified]')
 
 
 def before_is_assignment(f, i):

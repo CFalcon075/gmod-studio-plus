@@ -63,7 +63,10 @@ def _marked(result):
 
 def _short(result):
     """An imported add-on can have thousands of files. An agent has to read all that it gets, so it gets the scripts first and the number of the rest."""
-    for key in ("files", "problems", "written", "removed", "changed") if isinstance(result, dict) and ("project" in result or "folder" in result or "problems" in result) else ():
+    for thing in result.get("things", ()) if isinstance(result, dict) else ():
+        if len(thing["files"]) > 20:
+            thing |= {"files": thing["files"][:20], "more_files": f"{len(thing['files']) - 20} more"}
+    for key in ("files", "things", "problems", "written", "removed", "changed") if isinstance(result, dict) and ("project" in result or "folder" in result or "problems" in result) else ():
         found = result.get(key)
         if isinstance(found, list) and len(found) > MOST:
             result[key] = sorted(found, key=lambda f: isinstance(f, str) and not f.endswith(".lua"))[:MOST]

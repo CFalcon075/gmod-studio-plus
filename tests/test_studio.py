@@ -318,6 +318,27 @@ class WindowServer(unittest.TestCase):
         self.assertNotIn("webview", sys.modules)  # just loading it would change a setting of Windows for the old engine
         self.assertIn("WebView2", (HOME / "problems.txt").read_text(encoding="utf-8"))
 
+    def test_what_is_being_done_is_finished_before_the_program_ends(self):
+        """Somebody closes the window while a large add-on is imported."""
+        begun, go_on, done = threading.Event(), threading.Event(), []
+
+        def slow(*_):
+            begun.set()
+            go_on.wait(20)
+            done.append("import")
+            return {}
+        with mock.patch.object(server.actions, "run", slow):
+            job = threading.Thread(target=self.ask, args=("POST", "/api/call", {"action": "import_addon"}))
+            job.start()
+            self.assertTrue(begun.wait(20))
+            server.finish(self.server, 0.2)  # it does not wait for ever
+            self.assertEqual(done, [])
+            threading.Timer(0.3, go_on.set).start()
+            server.finish(self.server)
+            self.assertEqual(done, ["import"])
+            job.join()
+        server.finish(self.server)
+
     def test_many_requests_at_once(self):
         p, states = new_project(), []
         jobs = [threading.Thread(target=lambda i=i: states.append(self.ask("POST", "/api/call", {"action": "add_part", "arguments": {

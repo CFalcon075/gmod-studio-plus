@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import struct
+import threading
+import tracemalloc
 import unittest
 import zlib
 from pathlib import Path
@@ -16,7 +18,7 @@ from test_games import everything, make_game
 from test_mcp import talk
 from test_strangers import link, unlink
 
-from studio import actions, content, export, install, warning_signs, workshop
+from studio import actions, content, export, install, mcp_server, warning_signs, workshop
 from studio.fields import StudioError
 from studio.project import READABLE, Project, decode, encode, names
 
@@ -200,8 +202,22 @@ class Import(unittest.TestCase):
             self.bring(gma(FILES))
         with mock.patch.object(workshop, "MOST_FILES", 2), self.assertRaisesRegex(StudioError, "more than 2 files"):
             self.bring(gma(FILES))
+        before = names()
+        with mock.patch.object(workshop, "MOST_FOLDERS", 6), self.assertRaisesRegex(StudioError, "more than 6 folders"):
+            self.bring(gma(FILES))
+        self.assertEqual(names(), before)
+        with mock.patch.object(workshop, "MOST_FOLDERS", 7):  # lua, lua/weapons, materials, materials/models, materials/models/test_gun, sound, sound/test gun
+            self.bring(gma(FILES))
         got = self.bring(packed_twice(gma(FILES, end=bytes(50_000_000))))
         self.assertEqual(self.sources(got["project"]), FILES)
+
+    def test_the_list_of_what_an_addon_needs(self):
+        """The game's tool leaves it empty. It could also be endless."""
+        start, end = gma(FILES)[:21], gma(FILES)[21:]
+        self.assertEqual(self.sources(self.bring(start + b"some other addon\0" * 5 + end)["project"]), FILES)
+        for data in (start + b"x\0" * 2000 + end, start + b"x\0" * 5_000_000, packed_twice(start + (b"x" * 900_000 + b"\0") * 30)):
+            with self.assertRaisesRegex(StudioError, "damaged"):
+                self.bring(data)
 
     def test_a_wrong_check_number_is_named(self):
         got = self.bring(gma(FILES, crc=12345))
@@ -369,8 +385,11 @@ class Import(unittest.TestCase):
             made = do("make_addon", project=p)
             pack, publish = made["upload"]
             quoted, folder = str(tools).replace("'", "''"), made["folder"]
-            self.assertEqual(pack, f"& '{quoted}{os.sep}gmad.exe' create -folder '{folder}' -out '{folder}.gma'")
-            self.assertEqual(publish, f"& '{quoted}{os.sep}gmpublish.exe' update -addon '{folder}.gma' -id 11111 -changes \"What is new\"")
+            packed = HOME / "projects" / p / f"{p}.gma"
+            self.assertEqual(pack, f"& '{quoted}{os.sep}gmad.exe' create -folder '{folder}' -out '{packed}'")
+            self.assertEqual(publish, f"& '{quoted}{os.sep}gmpublish.exe' update -addon '{packed}' -id 11111 -changes \"What is new\"")
+            packed.write_bytes(gma(FILES))
+            self.assertEqual(do("make_addon", project=p)["problems"], made["problems"])  # the program does not warn about what it told somebody to do
             do("change_project", project=p, game="gmod12")
             self.assertEqual(do("make_addon", project=p)["upload"], [])
             mine = new_project("gmod13")
@@ -415,11 +434,74 @@ class Import(unittest.TestCase):
 
         def write(file, data):
             own.write_bytes(b"two")
-            real(file, data)
+            return real(file, data)
         with mock.patch.object(install, "_write", write), self.assertRaisesRegex(StudioError, "was changed in the project"):
             install.put(game, "changing", {"lua/a.lua": b"x", "lua/b.lua": own})
+        self.assertFalse((game / "addons/studio_changing/lua/b.lua").exists())
         self.assertEqual(install.put(game, "changing", {"lua/a.lua": b"x", "lua/b.lua": own})["written"], ["lua/b.lua"])
-        self.assertEqual(export.content_of(own), b"two")
+        self.assertEqual((game / "addons/studio_changing/lua/b.lua").read_bytes(), b"two")
+
+    def test_a_large_file_is_never_in_the_memory_as_a_whole(self):
+        name, size = "sound/long.wav", 60_000_000
+        game = make_game(built=None, patch="2026.04.29")
+        self.subscribe(11111, gma({**FILES, name: bytes(size)}))
+        tracemalloc.start()
+        try:
+            p = do("import_addon", source="11111")["project"]
+            do("choose_game", project=p, folder=str(game))
+            made = Path(do("make_addon", project=p)["folder"]) / name
+            times = made.stat().st_mtime_ns
+            do("make_addon", project=p)
+            for expected in (5, 0):  # with the addon.json
+                self.assertEqual(len(do("put_into_game", project=p, user_agreed=True)["written"]), expected)
+            do("delete_file", project=p, path=name)
+            do("undo", project=p)
+            self.assertLess(tracemalloc.get_traced_memory()[1], size / 4)
+        finally:
+            tracemalloc.stop()
+        there = game / f"addons/studio_{p}" / name
+        for file in (made, there, HOME / "projects" / p / "source" / name):
+            self.assertEqual((file.stat().st_size, any(file.read_bytes())), (size, False))
+        self.assertEqual(made.stat().st_mtime_ns, times)
+        do("take_out_of_game", project=p, user_agreed=True)
+        self.assertFalse(there.exists())
+
+    def test_what_a_file_begins_with(self):
+        place, piece = HOME / "there", 1 << 20
+        whole = bytes(range(256)) * 5000
+        for own in (whole, HOME / "own"):
+            if own is not whole:
+                own.write_bytes(whole)
+            for there, right in ((whole, True), (whole[:5], True), (whole[:piece], True), (whole[:piece + 1], True), (b"", True), (whole + b"x", False), (b"x", False), (whole[:-1] + b"x", False)):
+                place.write_bytes(there)
+                self.assertIs(export.begins_with(own, place), right, len(there))
+        for own in (b"", HOME / "own"):
+            place.write_bytes(b"")
+            self.assertTrue(export.begins_with(own, place))
+        self.assertFalse(place.write_bytes(b"x") and export.begins_with(b"", place))
+
+    def test_the_check_reads_no_endless_scripts(self):
+        """Nobody writes such files, except to keep a program busy."""
+        p = self.bring(gma({**FILES, "lua/autorun/large.lua": b"x = 1\n" * 340_000, "materials/m.vmt": b'"a" { }'}))["project"]
+        found = do("make_addon", project=p)["problems"]
+        self.assertEqual([(x["file"], x["level"], x["text"]) for x in found], [("lua/autorun/large.lua", "warning", "too large to be checked")])
+        with mock.patch.object(actions, "MOST_SCRIPTS", 100):
+            self.assertIn("lua/weapons/test_gun.lua", [x["file"] for x in do("check_addon", project=p)["problems"] if x["text"] == "too large to be checked"])
+        do("change_project", project=p, game="gmod12")
+        with mock.patch.object(actions, "LARGEST_MODEL", 5):
+            found = {x["file"]: x["text"] for x in do("check_addon", project=p)["problems"]}
+        self.assertIn("it was not checked", found["materials/m.vmt"])
+        self.assertIn("it was not checked", found["materials/models/test_gun/skin one.vtf"])
+
+    def test_two_make_the_addon_at_once(self):
+        """The person at the window and the agent."""
+        p, done = self.bring(gma({**FILES, **{f"sound/{i}.wav": bytes(i) for i in range(60)}}))["project"], []
+        jobs = [threading.Thread(target=lambda: done.append(do("make_addon", project=p)["ok"])) for _ in range(3)]
+        for j in jobs:
+            j.start()
+        for j in jobs:
+            j.join()
+        self.assertEqual(done, [True] * 3)
 
     def test_a_project_file_with_wrong_details(self):
         p = self.bring(gma(FILES))["project"]
@@ -462,6 +544,13 @@ class Import(unittest.TestCase):
             self.assertNotIn("beware", (await do("add_item", project=own, kind="weapon", name="Agent own gun")).structured_content)
             self.assertNotIn("-----", (await do("read_file", project=own, path="lua/weapons/agent_own_gun/shared.lua")).content[0].text[:300])
         talk(job)
+
+    def test_a_long_list_of_weapons_becomes_short(self):
+        things = [{"kind": "weapon", "class": f"w{i}", "name": "", "files": [f"lua/weapons/w{i}/{k}.lua" for k in range(50 if i == 3 else 2)]} for i in range(500)]
+        short = mcp_server._short({"project": "x", "things": things, "files": []})
+        self.assertEqual((len(short["things"]), short["more_things"]), (200, "300 more"))
+        self.assertEqual((len(short["things"][3]["files"]), short["things"][3]["more_files"]), (20, "30 more"))
+        self.assertEqual(short["things"][4], {"kind": "weapon", "class": "w4", "name": "", "files": ["lua/weapons/w4/0.lua", "lua/weapons/w4/1.lua"]})
 
 
 if __name__ == "__main__":

@@ -151,7 +151,7 @@ Hold types on GMod 12: `normal`, `pistol`, `smg`, `ar2`, `shotgun`, `rpg`, `cros
 | `ent:GetPos()`, `ent:GetAngles()` | 580, 269 | v15 list | |
 | `ent:EmitSound( file [, level, pitch] )` | 825 | v15 list | |
 | `ent:Remove()` | 459 | v15 list | Players and the map can not be removed |
-| `ent:SetColor( r, g, b, a )` | 254 | v15 list | Four numbers. **19 scripts pass a `Color` and fail.** |
+| `ent:SetColor( r, g, b, a )` | 254 | v15 list | Four numbers work on every build. v139 also takes one `Color`, and nobody knows since when. [GAME v139] |
 | `ent:SetOwner( ply )` | 189 | v15 list | The two no longer collide |
 | `ent:SetParent( other )` | 228 | v15 list | Moves along with `other` |
 | `ent:Fire( input, value, delay )` | 236 | v15 list | Hammer input. `ent:Fire( "kill", "", 5 )` removes it after 5 seconds |

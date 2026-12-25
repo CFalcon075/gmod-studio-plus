@@ -63,12 +63,20 @@ const where = () => WHERE[state.view];
 const part = () => item()?.parts[where()]?.find(p => 'part:' + p.name === state.row);
 const common = () => ({ project: state.project.project, item: state.item });
 
+let opening = 0;
 async function openProject(name, itemName) {
-  if (!leaveCode()) { $('projects').value = state.project?.project || ''; return; }
-  state.project = name ? await call('get_project', { project: name }) : null;
+  const turn = ++opening, showName = () => { $('projects').value = state.project?.project || ''; };
+  if (!leaveCode()) return showName();
+  const project = name ? await call('get_project', { project: name }) : null;
+  if (turn !== opening) return;    // a large one takes a moment, and in the meantime somebody chose another one
+  if (!leaveCode()) return showName();    // or typed something
+  state.project = project;
+  state.gone = false;
+  showName();
   try { localStorage.project = name || ''; } catch { /* a private window */ }
   state.file = $('search').value = '';
   $('hits').hidden = true;
+  searchTurn++;    // what is still being searched belongs to the other one
   view.forgetFiles();
   await openItem(itemName || state.project?.items[0]?.class || '');
 }
@@ -78,7 +86,7 @@ function openItem(name) {
   state.row = 'settings';
   state.bones = {};
   state.view = item()?.kind === 'entity' ? 'entity' : 'first';
-  if (state.tab !== 'code') state.tab = state.view;
+  if (state.tab !== 'code' || !state.project) state.tab = state.view;
   if (!item() && state.project?.imported) state.tab = 'code';
   return draw(false);
 }
@@ -88,21 +96,28 @@ async function openFile(file, line = 0) {
   state.file = file;
   state.tab = 'code';
   await draw();
-  if (line) showLine(line);
+  if (line && state.file === file) showLine(line);
 }
 
-function openRow(row, v) {
+function openRow(row, v = state.view) {
+  if (state.tab !== v && !leaveCode()) return;
+  const moved = v !== state.view;
   state.row = row;
-  const moved = v && v !== state.view;
-  if (v) state.view = v;
-  if (state.tab !== state.view) { if (!leaveCode()) return; state.tab = state.view; }
-  draw(!moved);
+  state.view = state.tab = v;
+  return draw(!moved);
+}
+
+// Load the project again. Returns false if another one is open by then.
+async function reload() {
+  const name = state.project?.project, project = name && await call('get_project', { project: name });
+  if (!name || state.project?.project !== name) return false;
+  state.project = project;
+  return true;
 }
 
 // Load the project again and draw everything that changed.
 async function refresh(keep = true) {
-  if (!state.project) return;
-  state.project = await call('get_project', { project: state.project.project });
+  if (!await reload()) return;
   if (!item()) return openItem(state.project.items[0]?.class || '');
   if (state.row.startsWith('part:') && !part()) state.row = 'settings';
   await draw(keep);
@@ -128,7 +143,7 @@ function drawTop() {
 
 function drawStatus() {
   const c = state.project?.last_change;
-  $('status').textContent = !state.project ? 'No add-on open' : !c ? `Made for ${state.project.target?.version || GAMES[state.project.game]}` :
+  $('status').textContent = !state.project ? 'No add-on open' : state.gone ? 'The folder of this add-on is not there any more. Copy your text before you open another one.' : !c ? `Made for ${state.project.target?.version || GAMES[state.project.game]}` :
     `Last change by ${c.by === 'agent' ? 'the AI agent' : 'you'}, ${ago(c.time)}: ${c.label}`;
 }
 function ago(time) {
@@ -149,7 +164,7 @@ async function chooseGame() {
   const p = state.project, list = el('ul', { className: 'games' }), found = el('div');
   let inside = [];    // what this program has put into the games
   const title = i => $('projects').querySelector(`option[value="${CSS.escape(i.project)}"]`)?.textContent || i.project;
-  const use = guard(async folder => { state.project = await call('choose_game', { project: p.project, folder }); $('dialog').close(); await refresh(); toast(folder ? `This add-on is now for ${state.project.target.version}` : `This add-on is now for every build of ${GAMES[state.project.game]}`); });
+  const use = guard(async folder => { const made = await call('choose_game', { project: p.project, folder }); $('dialog').close(); await refresh(); toast(folder ? `This add-on is now for ${made.target.version}` : `This add-on is now for every build of ${GAMES[made.game]}`); });
   const entry = g => el('li', { className: p.target?.folder === g.folder ? 'now' : '' }, el('b', {}, g.missing ? 'Not found' : g.version), g.sure && g.sure !== 'sure' ? ` (${g.sure === 'unknown' ? 'version not recognised' : g.sure})` : '', el('span', {}, g.folder), el('small', {}, g.why.join('; ')),
     inside.filter(i => i.game_folder.toLowerCase() === g.folder.toLowerCase()).map(i => el('div', { className: 'line' }, `This program put in: ${title(i)}`, el('button', { type: 'button', onclick: guard(() => inGame('take_out_of_game', i)) }, 'Take it out'))),
     el('div', { className: 'buttons' }, g.can_make && p.target?.folder !== g.folder ? el('button', { type: 'button', onclick: () => use(g.folder) }, 'Make the add-on for this game') : null,
@@ -172,7 +187,7 @@ async function chooseGame() {
 function drawList() {
   const p = state.project, i = item(), rows = [];
   if (!p) { $('list').replaceChildren(); return; }
-  const row = (key, text, v, extra = '') => el('button', { className: `row ${extra}`, 'aria-current': state.row === key && (!v || state.view === v), onclick: () => openRow(key, v), title: text }, text);
+  const row = (key, text, v, extra = '') => el('button', { className: `row ${extra}`, 'aria-current': state.row === key && (!v || state.view === v), onclick: guard(() => openRow(key, v)), title: text }, text);
   if (p.imported) {
     const file = (path, text) => el('button', { className: 'row', title: path, 'aria-current': state.tab === 'code' && state.file === path, onclick: guard(() => openFile(path)) }, text);
     for (const [kind, [title]] of Object.entries(THINGS)) {
@@ -203,7 +218,8 @@ async function newItem(kind) {
     el('p', {}, kind === 'weapon' ? 'It starts as a working gun: left click shoots, right click throws a melon.' : 'It starts as a working crate that counts how often somebody uses it.'),
     field('Name in the game', name), field('Internal name', cls, 'Small letters, numbers and _. Leave it empty if you are not sure.')], 'Add');
   if (!ok) return;
-  const p = await call('add_item', { project: state.project.project, kind, name: name.value, class_name: cls.value });
+  const { project } = state.project, p = await call('add_item', { project, kind, name: name.value, class_name: cls.value });
+  if (state.project?.project !== project) return;    // somebody chose another add-on in the meantime
   state.project = p;
   await openItem(p.items.at(-1).class);
 }
@@ -297,7 +313,7 @@ function makeView(...a) {
 }
 
 export const view = makeView($('canvas'), api, {
-  pick: thing => openRow(thing.part ? 'part:' + thing.part : 'main', state.view),
+  pick: guard(thing => openRow(thing.part ? 'part:' + thing.part : 'main')),
   moving: (thing, { pos, angle }) => showNumbers(thing, pos, angle),
   moved: guard(async (thing, result) => {
     if (result.factor) {
@@ -321,10 +337,18 @@ function showNumbers(thing, pos, angle) {
 
 // ---- Lua files
 
+function setDirty(yes) {
+  if (yes !== state.dirty) window.pywebview?.api?.unsaved?.(yes);    // then the program's own window asks before it closes
+  state.dirty = yes;
+}
+addEventListener('beforeunload', e => { if (state.dirty) e.preventDefault(); });    // and so does a web browser
+
 function leaveCode() {
   if (!state.dirty) return true;
   if (!confirm('Your changes in this file are not saved yet. Leave without saving?')) return false;
-  state.dirty = false;
+  setDirty(false);
+  $('editor').value = state.saved;    // whoever cancels the next question is still here, and must see what is in the file
+  $('code-state').textContent = '';
   return true;
 }
 
@@ -338,8 +362,8 @@ async function drawCode() {
   box.disabled = $('save-file').disabled = !state.file;
   if (state.dirty) { $('code-state').textContent = 'Not saved yet'; return; }
   const file = state.file, place = `${p.project}/${file}`, text = file ? await call('read_file', { project: p.project, path: file }).catch(e => { box.disabled = $('save-file').disabled = true; return e.message; }) : '';
-  if (file !== state.file || state.dirty && box.dataset.place === place) return;    // in the meantime another one was chosen, or somebody typed something in this one
-  state.dirty = false;
+  if (p.project !== state.project?.project || file !== state.file || state.dirty && box.dataset.place === place) return;    // in the meantime another one was chosen, or somebody typed something in this one
+  setDirty(false);
   state.saved = text;
   const [top, left] = box.dataset.place === place ? [box.scrollTop, box.scrollLeft] : [0, 0];
   if (box.value !== text || box.dataset.place !== place) { box.value = text; box.setSelectionRange(0, 0); }
@@ -352,7 +376,9 @@ $('files').onchange = guard(async e => { if (!leaveCode()) { e.target.value = st
 const showNumber = () => { $('line').textContent = state.file ? `Line ${$('editor').value.slice(0, $('editor').selectionStart).split('\n').length}` : ''; };
 document.addEventListener('selectionchange', () => { if (document.activeElement === $('editor')) showNumber(); });
 
+let jumped = 0;
 function showLine(line) {
+  jumped = Date.now();
   const box = $('editor'), lines = box.value.split('\n'), n = Math.min(line, lines.length) - 1, from = lines.slice(0, n).reduce((sum, l) => sum + l.length + 1, 0);
   box.focus();
   box.setSelectionRange(from, from + lines[n].length);
@@ -361,32 +387,37 @@ function showLine(line) {
   showNumber();
 }
 
-// ---- search in all files. An error message of the game names the file and the line, so a pasted one opens that place.
+// ---- search in all files. An error message of the game names the file and the line. Enter opens that place, but nothing opens by itself:
+// whoever pastes a message and then presses Enter would replace the line that is marked by then.
 
 let searchTimer, searchTurn = 0;
-const search = guard(async () => {
+const search = guard(async enter => {
   clearTimeout(searchTimer);
   if (!state.project) return;
-  const typed = $('search').value.trim().toLowerCase(), turn = ++searchTurn, { project, files } = state.project;
+  const typed = $('search').value.trim().toLowerCase().slice(0, 5000), turn = ++searchTurn, { project, files } = state.project;
   const show = rows => { $('hits').hidden = !rows.length; $('hits').replaceChildren(...rows); $('hits').scrollTop = 0; };
   if (!typed) return show([]);
+  const row = (file, line, text) => el('li', {}, el('button', { type: 'button', onclick: guard(() => openFile(file, line)) }, line ? `${file}, line ${line}` : file, text ? el('small', {}, text) : null));
   const isIn = (text, file) => text.endsWith(file) && /^$|[\s/[("']$/.test(text.slice(0, -file.length));
-  const places = [...typed.replace(/\\/g, '/').matchAll(/([^:"\]]*\.lua):(\d+)/g)].map(m => ({ text: m[1], file: files.find(f => isIn(m[1], f.toLowerCase())), line: Number(m[2]) }));
-  const place = places.find(p => p.file);
-  if (place) { show([]); return openFile(place.file, place.line); }
+  const named = text => files.find(f => isIn(text, f.toLowerCase())) || files.find(f => /^(lua|gamemodes)\//.test(f) && isIn(text, f.toLowerCase().replace(/^\w+\//, '')));    // some games leave the first folder out
+  const places = [...typed.replace(/\\/g, '/').matchAll(/([^:"\]]*\.lua):(\d+)/g)].slice(0, 50).map(m => ({ text: m[1], file: named(m[1]), line: Number(m[2]) })), here = places.filter(p => p.file);
+  if (here.length && enter === true) { show([]); return openFile(here[0].file, here[0].line); }
+  if (here.length) return show([el('p', {}, 'This message names a place in this add-on. Press Enter to open it.'), ...new Map(here.map(p => [`${p.file}:${p.line}`, row(p.file, p.line)])).values()]);
   if (places.length) return show([el('p', {}, `The mistake is in ${places[0].text.trim().replace(/^\[+/, '')}, line ${places[0].line}. This add-on has no such file, so it is in another one.`)]);
-  const words = typed.split(/\s+/), named = files.filter(f => TEXTS.test(f) && words.every(w => f.toLowerCase().includes(w)));
+  const words = typed.split(/\s+/), names = files.filter(f => TEXTS.test(f) && words.every(w => f.toLowerCase().includes(w)));
   const found = await call('search_files', { project, text: typed, limit: 200 });
   if (turn !== searchTurn) return;
-  const row = (file, line, text) => el('li', {}, el('button', { type: 'button', onclick: guard(() => openFile(file, line)) }, line ? `${file}, line ${line}` : file, text ? el('small', {}, text) : null));
-  show([el('p', {}, found.total > found.found.length ? `${found.found.length} of ${found.total} places shown. More words make the list shorter.` : `Found in ${found.total} ${found.total === 1 ? 'line' : 'lines'}${named.length ? ` and ${named.length} file names` : ''}`),
-    ...named.slice(0, 20).map(f => row(f, 0)), ...found.found.map(h => row(h.file, h.line, h.text))]);
+  show([el('p', {}, found.total > found.found.length ? `${found.found.length} of ${found.total} places shown. More words make the list shorter.` : `Found in ${found.total} ${found.total === 1 ? 'line' : 'lines'}${names.length ? ` and ${names.length} file names` : ''}`),
+    ...names.slice(0, 20).map(f => row(f, 0)), ...found.found.map(h => row(h.file, h.line, h.text))]);
 });
 $('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 300); };
-$('search').onkeydown = e => { if (e.key === 'Enter') search(); };
+$('search').onkeydown = e => { if (e.key === 'Enter' && !e.repeat) search(true); };
 
-$('editor').oninput = () => { state.dirty = true; $('code-state').textContent = 'Not saved yet'; };
-$('editor').onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); } };
+$('editor').oninput = () => { setDirty(true); $('code-state').textContent = 'Not saved yet'; };
+$('editor').onkeydown = e => {
+  if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); }
+  if (e.key === 'Enter' && Date.now() - jumped < 1000) { e.preventDefault(); if (e.repeat) jumped = Date.now(); }    // still meant for the search field
+};
 let saving = Promise.resolve();    // one after the other
 const saveCode = () => saving = saving.then(guard(async () => {
   if (!state.file || !state.dirty) return;
@@ -395,26 +426,28 @@ const saveCode = () => saving = saving.then(guard(async () => {
   await call('write_file', { ...place, text });
   if (state.project?.project === place.project && state.file === place.path) {    // somebody can type or choose another file while this one is being saved
     state.saved = text;
-    state.dirty = $('editor').value !== text;
+    setDirty($('editor').value !== text);
   }
   await refresh();
   toast(`Saved ${place.path}`);
 }));
 $('save-file').onclick = saveCode;
 $('new-file').onclick = guard(async () => {
-  const path = el('input', { value: 'lua/autorun/' + state.project.project + '.lua', required: true });
-  if (!leaveCode() || !await ask('New file', [field('Place in the add-on', path, 'For example lua/autorun/my_addon.lua, which runs by itself on server and players.')], 'Create')) return;
-  if (state.project.files.includes(path.value)) throw new Error('This file is already there.');
-  await call('write_file', { project: state.project.project, path: path.value, text: '' });
-  state.file = path.value;
+  const { project } = state.project, box = el('input', { value: `lua/autorun/${project}.lua`, required: true });
+  if (!leaveCode() || !await ask('New file', [field('Place in the add-on', box, 'For example lua/autorun/my_addon.lua, which runs by itself on server and players.')], 'Create')) return;
+  const path = box.value.replace(/\\/g, '/').trim().replace(/^\/+|\/+$/g, ''), { files } = await call('get_project', { project });    // as Project.path in studio/project.py reads it
+  if (files.some(f => f.toLowerCase() === path.toLowerCase())) throw new Error('This file is already there.');
+  const { written } = await call('write_file', { project, path, text: '' });
+  if (state.project?.project === project && leaveCode()) state.file = written;    // somebody can type on in the old one until the new one is there
   await refresh();
 });
 $('import-file').onclick = guard(async () => {
   const from = el('input', { required: true, placeholder: 'C:\\models\\w_my_gun.mdl' }), to = el('input', { required: true, placeholder: 'models/weapons/w_my_gun.mdl' });
   const choose = window.pywebview?.api?.choose_file && el('button', { onclick: async e => { e.preventDefault(); const f = await window.pywebview.api.choose_file(); if (f) { from.value = f; to.value = suggest(f); } } }, 'Choose');
   from.onchange = () => { if (!to.value) to.value = suggest(from.value); };
+  const { project } = state.project;
   if (!await ask('Add a file from this computer', [field('File', el('div', { className: 'line' }, from, choose || null)), field('Place in the add-on', to, 'A model needs its .mdl, .vvd, .vtx and .phy files, all in the same place.')], 'Add')) return;
-  await call('import_file', { project: state.project.project, source: from.value.replace(/^"|"$/g, ''), path: to.value });
+  await call('import_file', { project, source: from.value.replace(/^"|"$/g, ''), path: to.value });
   view.forgetFiles();
   await refresh();
   toast(`Added ${to.value}`);
@@ -428,20 +461,31 @@ function suggest(file) {
 // ---------------------------------------------------------------- right: settings
 
 const field = (label, input, help) => el('div', { className: 'field' }, el('label', {}, label, input), help ? el('small', {}, help) : null);
-let queue = {}, queueTimer;
+let queue = {}, queueTimer, sending = Promise.resolve();
 
-// Collect quick changes, so that moving a slider does not send a hundred requests.
+// Collect quick changes, so that moving a slider does not send a hundred requests. send belongs to one form, see drawForm.
 function later(send, values) {
-  queue = { send, values: queue.send === send ? { ...queue.values, ...values } : values };
+  if (queue.send && queue.send !== send) flush();
+  queue = { send, values: { ...queue.values, ...values } };
   clearTimeout(queueTimer);
   queueTimer = setTimeout(flush, 120);
 }
-const flush = guard(async () => { clearTimeout(queueTimer); const { send, values } = queue; queue = {}; if (send) await send(values); });
 
-async function changeItem(settings) { await call('change_item', { ...common(), settings }); await afterChange(); }
-async function changePart(settings) { await call('change_part', { ...common(), where: where(), name: state.row.slice(5), settings }); await afterChange(); }
+// Send what still waits. Whatever needs the newest settings waits for this first.
+function flush() {
+  clearTimeout(queueTimer);
+  const { send, values } = queue;
+  queue = {};
+  if (send) inTurn(() => send(values));
+  return sending;
+}
+const inTurn = job => sending = sending.then(guard(job));    // nothing overtakes a change that is still on its way
+
+const thisPart = () => ({ ...common(), where: where(), name: state.row.slice(5) });
+async function changeItem(settings, to = common()) { await call('change_item', { ...to, settings }); await afterChange(); }
+async function changePart(settings, to = thisPart()) { await call('change_part', { ...to, settings }); await afterChange(); }
 async function afterChange() {
-  state.project = await call('get_project', { project: state.project.project });
+  if (!await reload()) return;
   drawTop(); drawList();
   if (!$('form').contains(document.activeElement) || document.activeElement.type === 'checkbox' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'BUTTON') drawForm();
   await drawStage(true);
@@ -456,14 +500,25 @@ async function boneList() {
 async function drawForm() {
   const i = item(), form = $('form'), p = part(), turn = state.formTurn = (state.formTurn || 0) + 1;
   if (!i) { form.replaceChildren(...(state.project ? projectForm() : [])); return; }
-  const kind = p ? p.type : i.kind;
+  // Somebody types and then clicks on another part or opens another add-on: the change arrives when that one is open already, but it belongs to this one.
+  const kind = p ? p.type : i.kind, to = p ? thisPart() : common(), send = settings => p ? changePart(settings, to) : changeItem(settings, to);
   state.fields[kind] ??= await call('describe_settings', { kind });
   const fields = state.fields[kind], out = [];
   if (p) {
-    out.push(el('h2', {}, p.name), field('Name', el('input', { value: p.name, onchange: guard(async e => { await call('change_part', { ...common(), where: where(), name: p.name, new_name: e.target.value }); state.row = 'part:' + e.target.value.trim().replace(/\s+/g, ' '); await refresh(); }) })));
-    out.push(...await inputs(fields, p.settings, Object.keys(fields).filter(k => k !== 'rel'), changePart, p));
-    const buttons = [el('button', { onclick: guard(() => copyPart(p)) }, i.kind === 'weapon' ? (state.view === 'first' ? 'Copy to the held weapon' : 'Copy to your hands') : 'Copy'),
-      el('button', { onclick: guard(async () => { await call('remove_part', { ...common(), where: where(), name: p.name }); state.row = 'main'; await refresh(); toast(`Removed ${p.name}. "Undo" brings it back.`); }) }, 'Remove')];
+    const title = el('h2', {}, p.name);
+    out.push(title, field('Name', el('input', { value: p.name, onchange: e => {
+      const new_name = e.target.value;
+      flush();
+      inTurn(async () => {
+        const { part: made } = await call('change_part', { ...to, new_name });
+        if (state.row === 'part:' + to.name) state.row = 'part:' + made.name;
+        to.name = title.textContent = made.name;    // the form stays open, and what somebody types into it next belongs to the new name
+        await afterChange();
+      });
+    } })));
+    out.push(...await inputs(fields, p.settings, Object.keys(fields).filter(k => k !== 'rel'), send, p));
+    const buttons = [el('button', { onclick: guard(() => copyPart(to)) }, i.kind === 'weapon' ? (state.view === 'first' ? 'Copy to the held weapon' : 'Copy to your hands') : 'Copy'),
+      el('button', { onclick: guard(async () => { await flush(); await call('remove_part', to); if (state.row === 'part:' + to.name) state.row = 'main'; await refresh(); toast(`Removed ${to.name}. "Undo" brings it back.`); }) }, 'Remove')];
     out.push(el('div', { className: 'buttons' }, buttons));
   } else {
     const groups = state.row === 'settings' ? ['General', 'Handling', 'Left click', 'Right click'] : i.kind === 'entity' ? ['Look'] : [state.view === 'first' ? 'View model' : 'World model'];
@@ -472,7 +527,7 @@ async function drawForm() {
       const names = Object.keys(fields).filter(k => fields[k].group === g);
       if (!names.length) continue;
       if (groups.length > 1) out.push(el('h3', {}, g));
-      out.push(...await inputs(fields, i.settings, names, changeItem));
+      out.push(...await inputs(fields, i.settings, names, send));
     }
     if (state.row === 'main' && state.view === 'first') out.push(el('p', { className: 'field' }, el('small', {}, 'Bigger or smaller? Use View FOV, or move the model forward or back.')));
     if (state.row === 'settings') {
@@ -484,22 +539,25 @@ async function drawForm() {
 
 function projectForm() {
   const p = state.project;
-  const row = (label, name, value, help) => field(label, el('input', { value, onchange: guard(async e => { await call('change_project', { project: p.project, [name]: e.target.value }); await refresh(); await loadProjects(); }) }), help);
+  const row = (label, name, value, help) => field(label, el('input', { value, onchange: e => { const typed = e.target.value; flush(); inTurn(async () => { await call('change_project', { project: p.project, [name]: typed }); await afterChange(); drawTabs(); await loadProjects(); }); } }), help);    // drawTabs: an empty add-on shows its name in the middle
   const from = p.imported && el('p', { className: 'field' }, el('small', {}, p.imported.id ? `Imported from the Workshop, number ${p.imported.id}` : `Imported from ${p.imported.from}`));
   return [row('Add-on name', 'name', p.name), row('Author', 'author', p.info.author), row('Version', 'version', p.info.version), row('Description', 'description', p.info.description), from].filter(Boolean);
 }
 
 async function removeItem(i) {
-  await call('remove_item', { project: state.project.project, item: i.class });
+  const to = common();
+  await flush();
+  await call('remove_item', to);
   await refresh();
   toast(`Removed ${i.settings.print_name || i.class}. "Undo" brings it back.`);
 }
 
-async function copyPart(p) {
-  const to = item().kind === 'entity' ? 'entity' : where() === 'view' ? 'world' : 'view';
-  const { part: made } = await call('copy_part', { ...common(), where: where(), name: p.name, to });
+async function copyPart(from) {
+  const to = { view: 'world', world: 'view', entity: 'entity' }[from.where];
+  await flush();
+  const { part: made } = await call('copy_part', { ...from, to });
   await refresh();
-  openRow('part:' + made.name, { view: 'first', world: 'third', entity: 'entity' }[to]);
+  await openRow('part:' + made.name, { view: 'first', world: 'third', entity: 'entity' }[to]);
 }
 
 async function inputs(fields, values, names, send, p) {
@@ -564,15 +622,19 @@ async function attachedTo(values, send, p) {
 // ---------------------------------------------------------------- dialogs
 
 // Show a dialog and wait. Resolves to true for the main button.
+let closed = () => {};
 function ask(title, body, ok, { wide = false, extra = [], cancel = 'Cancel', type = true } = {}) {
   const d = $('dialog');
+  closed();
   return new Promise(done => {
     let result = false;
-    const form = el('form', { method: 'dialog', className: 'body', onsubmit: () => { result = true; } }, body, el('button', { hidden: true }));
+    closed = () => done(result);
+    const end = () => { d.close(); closed(); };    // the browser itself says it only when it draws the next picture. By then the next dialog may be open.
+    const form = el('form', { method: 'dialog', className: 'body', onsubmit: e => { e.preventDefault(); result = true; end(); } }, body, el('button', { hidden: true }));
     const submit = ok && el('button', { className: 'main', onclick: () => form.requestSubmit() }, ok);
     d.className = wide ? 'wide' : '';
-    d.replaceChildren(el('h2', {}, title), form, el('div', { className: 'end' }, extra, el('button', { onclick: () => d.close() }, cancel), submit || null));
-    d.onclose = () => done(result);
+    d.replaceChildren(el('h2', {}, title), form, el('div', { className: 'end' }, extra, el('button', { onclick: end }, cancel), submit || null));
+    d.onclose = () => { if (!d.open) closed(); };
     d.showModal();
     const first = form.querySelector('input:not([type=hidden]), select');
     if (type) { first?.focus(); first?.select?.(); }
@@ -631,12 +693,14 @@ async function newProject() {
 }
 
 async function makeAddon() {
+  const { project, name, target, imported: old } = state.project;
+  await flush();
   if (state.dirty) await saveCode();
   if (state.dirty) return;    // it could not be saved, and the add-on would be made without the last changes
   toast('Making the add-on', false, 600);
-  const r = await call('make_addon', { project: state.project.project }), target = state.project.target, old = state.project.imported;
-  const there = target && !target.problem ? (await call('list_installed', { project: state.project.project })).find(i => i.there && i.game_folder.toLowerCase() === target.folder.toLowerCase()) : null;
+  const r = await call('make_addon', { project }), there = target && !target.problem ? (await call('list_installed', { project })).find(i => i.there && i.game_folder.toLowerCase() === target.folder.toLowerCase()) : null;
   $('toast').className = '';
+  if (state.project?.project !== project) return toast(`${name} is made. Open it and press "Make add-on" once more to see what the check says.`, false, 7);
   const problems = new Map();    // the same one in many lines of a file is one entry
   for (const p of r.problems) {
     const key = JSON.stringify([p.level, p.file, p.builds, p.text]);
@@ -645,7 +709,7 @@ async function makeAddon() {
   const inLines = ({ lines }) => !lines[0] ? '' : lines.length === 1 ? `, line ${lines[0]}` : `, lines ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ` and ${lines.length - 5} more` : ''}`;
   const open = p => state.project.files.includes(p.file) && TEXTS.test(p.file) ? el('button', { type: 'button', onclick: next(() => openFile(p.file, p.line)) }, 'Open') : null;
   const line = p => el('li', { className: p.level }, open(p), el('b', {}, [p.level === 'error' ? 'Error' : 'Warning', p.file && ` in ${p.file}`, inLines(p), p.builds !== 'all' ? ` (only in build ${p.builds})` : ''].filter(Boolean).join('')), p.text);
-  const put = () => inGame('put_into_game', null, !r.ok), copying = 'Copying the files';
+  const put = () => inGame('put_into_game', { project }, !r.ok), copying = 'Copying the files';
   await ask(r.ok ? 'The add-on is ready' : 'The add-on has errors', [
     el('p', {}, r.ok ? `Checked for ${r.checked_for}. ${!r.warnings ? 'Nothing wrong was found.' : old ? 'Please read the warnings. A function that the program does not know can come from another add-on that this one needs, such as a weapon base.' : 'Please read the warnings.'}` : `Checked for ${r.checked_for}. ${old ? 'Fix the errors, or let an AI agent do it. But the check can be wrong about an add-on that was made somewhere else. If this one has always worked, you can put it into the game anyway.' : 'It will probably not work until the errors are fixed. An AI agent can do that.'}`),
     el('ul', { className: 'problems' }, [...problems.values()].slice(0, 200).map(line)), problems.size > 200 ? el('p', {}, `And ${problems.size - 200} more.`) : null,
@@ -660,10 +724,9 @@ async function makeAddon() {
 }
 
 // Only ever starts with a click of the person at the window.
-async function inGame(action, place, anyway = false) {
-  const r = await call(action, place ? { project: place.project, game_folder: place.game_folder } : { project: state.project.project, even_with_errors: anyway });
+async function inGame(action, { project, game_folder }, anyway = false) {
+  const put = action === 'put_into_game', r = await call(action, put ? { project, even_with_errors: anyway } : { project, game_folder });
   $('dialog').close();
-  const put = action === 'put_into_game';
   await ask(put ? (r.new ? 'It is in the game' : 'Updated in the game') : 'Taken out of the game', [
     el('p', {}, put ? (r.new ? `The add-on is now in ${r.game}.` : r.written.length || r.removed.length ? `${r.written.length + r.removed.length} files changed in ${r.game}.` : `Nothing had changed since the last time in ${r.game}.`) : `${r.removed.length} files were removed from ${r.game}.`),
     r.note ? el('p', {}, r.note) : null, r.left_alone.length ? el('div', { className: 'copy' }, r.left_alone.join('\n')) : null, el('p', {}, r.next), el('div', { className: 'copy' }, r.folder)].filter(Boolean), '', { cancel: 'Close' });
@@ -719,7 +782,7 @@ function showImported(r) {
     r.left_out_in_all ? el('details', {}, el('summary', {}, `${r.left_out_in_all} ${r.left_out_in_all === 1 ? 'file was' : 'files were'} left out`), names(r.left_out.map(x => `${x.file}: ${x.why}`)),
       r.left_out_in_all > r.left_out.length ? el('p', {}, `And ${r.left_out_in_all - r.left_out.length} more.`) : null) : null,
     el('h3', {}, 'What now?'),
-    el('p', {}, 'Does the game show an error message about this add-on? Paste it into the search field above the file, and the program opens the right line. Or tell your AI agent what is wrong, it can work on this copy too. Then press "Make add-on".'),
+    el('p', {}, 'Does the game show an error message about this add-on? Paste it into the search field above the file and press Enter, then the program opens the right line. Or tell your AI agent what is wrong, it can work on this copy too. Then press "Make add-on".'),
     r.next ? el('p', {}, r.next) : null,
     el('p', {}, 'You can change it for yourself. If somebody else made it, ask them before you publish a changed copy.')].flat(), '',
   { cancel: 'Close', type: false, extra: signs ? [el('button', { className: 'main', onclick: next(async () => showSigns(await call('find_warning_signs', { folder: signs.folder }))) }, 'Show the warning signs')] : [] });
@@ -852,10 +915,11 @@ async function agentHelp() {
 
 // ---------------------------------------------------------------- start
 
-async function loadProjects(selected) {
-  const all = await call('list_projects');
-  selected ??= state.project?.project;
-  $('projects').replaceChildren(...(all.length ? all.map(p => el('option', { value: p.project, selected: p.project === selected }, p.problem ? `${p.name} (damaged)` : p.name)) : [el('option', { value: '' }, 'None yet')]));
+async function loadProjects(selected = state.project?.project) {
+  const all = await call('list_projects'), box = $('projects'), rows = all.map(p => [p.project, p.problem ? `${p.name} (damaged)` : p.name]), open = state.project;
+  if (open && !all.some(p => p.project === open.project)) rows.push([open.project, state.gone ? `${open.name} (not there any more)` : open.name]);
+  if (!rows.length) rows.push(['', 'None yet']);
+  if (JSON.stringify(rows) !== JSON.stringify([...box.options].map(o => [o.value, o.textContent]))) box.replaceChildren(...rows.map(([value, text]) => el('option', { value, selected: value === selected }, text)));
   return all;
 }
 
@@ -864,7 +928,7 @@ $('projects').onchange = guard(async e => {
 });
 $('new-project').onclick = guard(newProject);
 $('import').onclick = guard(importAddon);
-$('undo').onclick = guard(async () => { if (!leaveCode()) return; const r = await call('undo', { project: state.project.project }); view.forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
+$('undo').onclick = guard(async () => { if (!leaveCode()) return; const { project } = state.project; await flush(); const r = await call('undo', { project }); view.forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
 $('check').onclick = guard(checkAddon);
 $('help').onclick = guard(helpPages);
 $('make').onclick = working('Make add-on', makeAddon);
@@ -885,17 +949,25 @@ addEventListener('keydown', e => {
 });
 
 // Notice changes that an AI agent makes to the same add-on, but never pull a field away from somebody who is typing.
-let lastTyped = 0, over = false;
-addEventListener('input', () => { lastTyped = Date.now(); });
+let lastTyped = 0, unsent, over = false, missing = 0;    // unsent: a field with text that is only sent when somebody leaves it
+addEventListener('input', e => { lastTyped = Date.now(); if (e.target.type === 'text') unsent = e.target; });
+addEventListener('change', () => { unsent = undefined; });
 async function watch() {
   if (over) return;
   try {
-    if (state.project && !queue.send && !view.dragging && Date.now() - lastTyped > 2000) {
-      const now = await (await api('revision', { project: state.project.project })).json();
-      if (now.revision !== state.project.revision && now.last_change?.by === 'agent') { view.forgetFiles(); state.bones = {}; await refresh(); }
+    const p = state.project, all = await loadProjects(), same = () => p && state.project?.project === p.project;
+    const first = all.find(x => !x.problem)?.project || '';
+    missing = p && !all.some(x => x.project === p.project) ? missing + 1 : 0;
+    if (!p && !state.project && first) await openProject(first);    // the agent made the first one
+    if (same()) state.gone = missing > 1;    // somebody moved or deleted its folder
+    if (state.gone && !state.dirty) {
+      await openProject(first);
+      await loadProjects();
+      toast(`${p.name} is not there any more, so it was closed.`, true);
+    } else if (!missing && same() && !queue.send && !view.dragging && Date.now() - lastTyped > 2000 && document.activeElement !== unsent) {
+      const now = await (await api('revision', { project: p.project })).json();
+      if (same() && now.revision !== state.project.revision && now.last_change?.by === 'agent') { view.forgetFiles(); state.bones = {}; await refresh(); }
     }
-    const count = (await call('list_projects')).length;
-    if (count !== $('projects').options.length && count) await loadProjects();
     drawStatus();
   } catch { /* the next round tries again */ }
   setTimeout(watch, 1000);

@@ -5,10 +5,12 @@ from collections import namedtuple
 
 Token = namedtuple("Token", "kind text line")  # kind: name, number, string, op
 Problem = namedtuple("Problem", "level file line message")
+MOST_PROBLEMS = 10_000  # errors, and as many warnings
 
+LONG_RE = re.compile(r"(?:--)?\[(=*)\[|/\*")  # the start of a comment or text that can have many lines
+UNCLOSED_RE = {sign: re.compile(rf"{sign}(?:\\.|[^{sign}\\\n])*", re.S) for sign in "\"'"}
 TOKEN_RE = re.compile(
-    r"""(?P<comment>--\[(?P<eq1>=*)\[.*?\](?P=eq1)\]|/\*.*?\*/|--[^\n]*|//[^\n]*)
-      |(?P<longstr>\[(?P<eq2>=*)\[.*?\](?P=eq2)\])
+    r"""(?P<comment>--[^\n]*|//[^\n]*)
       |(?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')
       |(?P<number>0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)
       |(?P<name>[A-Za-z_]\w*)
@@ -18,21 +20,38 @@ TOKEN_RE = re.compile(
 )
 
 KEYWORDS = set("and break do else elseif end false for function if in local nil not or repeat return then true until while".split())
+OPENS, CLOSES = {"(", "[", "{", "function", "if", "do", "repeat"}, {")", "]", "}", "end", "until"}
 
 
 def tokenize(source):
-    """Return (tokens, silenced line numbers, marks). Marks are (line, text) of comments and strings that plain Lua 5.0 does not know."""
+    """Return (tokens, silenced line numbers, marks). Marks are (line, text) of comments and strings that plain Lua 5.0 does not know.
+    What is never closed is searched only once. A file full of [[ would take hours otherwise, and there are people who make such files."""
     tokens, silenced, marks, line, pos = [], set(), [], 1, 0
+    missing, broken = set(), {'"': 0, "'": 0}  # ends that do not come any more, and up to where no text with these quotes ends
     while pos < len(source):
-        m = TOKEN_RE.match(source, pos)
-        if not m:  # a stray character that no rule covers
-            pos += 1
-            continue
-        kind, text = m.lastgroup, m.group()
-        if kind in ("eq1", "eq2"):
-            kind = "comment" if m.group("comment") else "longstr"
-        if kind in ("comment", "longstr") and (text[0] == "/" or m.group("eq1") or m.group("eq2")):
-            marks.append((line, text))
+        sign, kind, text = source[pos], "", ""
+        start = LONG_RE.match(source, pos) if sign in "-[/" else None
+        if start:
+            closing = "*/" if sign == "/" else f"]{start[1]}]"
+            end = -1 if closing in missing else source.find(closing, start.end())
+            if end < 0:
+                missing.add(closing)
+            else:
+                kind, text = "longstr" if sign == "[" else "comment", source[pos:end + len(closing)]
+                if start[1] != "":
+                    marks.append((line, text))
+        elif pos < broken.get(sign, 0):
+            kind, text = "op", sign
+        if not kind:
+            m = TOKEN_RE.match(source, pos)
+            if not m:  # a stray character that no rule covers
+                pos += 1
+                continue
+            kind, text = m.lastgroup, m.group()
+            if text in broken:
+                broken[text] = UNCLOSED_RE[text].match(source, pos).end()
+            elif kind == "comment" and sign == "/":
+                marks.append((line, text))
         if kind == "comment":
             if re.search(r"check:\s*ok", text):
                 silenced.add(line)
@@ -44,7 +63,7 @@ def tokenize(source):
         elif kind != "space":
             tokens.append(Token(kind, text, line))
         line += text.count("\n")
-        pos = m.end()
+        pos += len(text)
     return tokens, silenced, marks
 
 
@@ -55,6 +74,8 @@ class LuaFile:
         self.path, self.name = path, name
         self.source = path.read_text(encoding="utf-8-sig", errors="replace")
         self.tokens, self.silenced, self.marks = tokenize(self.source)
+        self.brackets = None  # for args
+        self.assigned, self.parameter = (0, 0), (-1, False)  # for is_assigned and is_parameter_or_local in check_addon.py
 
     def text(self, i):
         """Token text at i; '' outside the file. Strings give '' so that their content never looks like code."""
@@ -68,38 +89,35 @@ class LuaFile:
     def string(self, i):
         return self.tokens[i].text if 0 <= i < len(self.tokens) and self.tokens[i].kind == "string" else None
 
+    def find_brackets(self):
+        """{index of a "(": [that index, those of its own commas, that of its end]}"""
+        found, still_open = {}, []
+        for i in range(len(self.tokens)):
+            t = self.text(i)
+            if t in OPENS:
+                still_open.append([i])
+            elif t == "," and still_open:
+                still_open[-1].append(i)
+            elif t in CLOSES and still_open:
+                places = still_open.pop()
+                if self.text(places[0]) == "(":
+                    found[places[0]] = [*places, i]
+        found.update({places[0]: [*places, len(self.tokens)] for places in still_open})
+        return found
+
     def args(self, i):
-        """Arguments of the call or function whose '(' is at i, as lists of token indexes."""
-        if self.text(i) != "(":
-            return []
-        parts, depth = [[]], 0
-        for j in range(i, len(self.tokens)):
-            t = self.text(j)
-            if t in ("(", "[", "{") or t == "function":
-                depth += 1
-                if j == i:
-                    continue
-            elif t in (")", "]", "}"):
-                depth -= 1
-                if depth == 0:
-                    break
-            elif t == "end":
-                depth -= 1
-            elif t in ("if", "do", "repeat"):
-                depth += 1
-            elif t == "until":
-                depth -= 1
-            elif t == "," and depth == 1:
-                parts.append([])
-                continue
-            parts[-1].append(j)
-        return [] if parts == [[]] else parts
+        """Arguments of the call or function whose '(' is at i, as ranges of token indexes."""
+        if self.brackets is None:  # looked for only once, because calls stand inside of calls
+            self.brackets = self.find_brackets()
+        places = self.brackets[i] if self.text(i) == "(" else []
+        return [range(start + 1, end) for start, end in zip(places, places[1:]) if start + 1 < end]
 
     def params(self, i):
         """Parameter names when token i is the word 'function'."""
-        while i < len(self.tokens) and self.text(i) != "(":
+        i += 1
+        while self.is_name(i) or self.text(i) in (".", ":"):
             i += 1
-        return [self.text(p[0]) for p in self.args(i) if p]
+        return [self.text(p[0]) for p in self.args(i)]
 
 
 def calls_with_position(f, function):
@@ -122,6 +140,7 @@ class Report:
 
     def __init__(self):
         self.problems = []
+        self.known = {"ERROR": set(), "WARNING": set()}
         self.needs = {}  # build -> names that need at least this build
 
     def add(self, level, file, line, message):
@@ -129,8 +148,9 @@ class Report:
             if line in file.silenced:
                 return
             file = file.name
-        problem = Problem(level, file, line, message)
-        if problem not in self.problems:
+        problem, known = Problem(level, file, line, message), self.known[level]
+        if problem not in known and len(known) < MOST_PROBLEMS:
+            known.add(problem)
             self.problems.append(problem)
 
     def check_info(self, path, shown, root_key, source):

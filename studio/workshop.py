@@ -29,7 +29,8 @@ ADDRESS = re.compile(r"(?:https?://(?:www\.)?steamcommunity\.com/\S*[?&]id=|stea
 PACKED = (".gma", ".bin")
 NEWEST_FORMAT = 3
 PIECE = 1 << 20
-MOST_FILES, MOST_BYTES, LARGEST_LIST, MOST_MEMORY = 50_000, 4_000_000_000, 20_000_000, 300_000_000
+AHEAD = 4096  # bytes that are read ahead. Looking for the end of a text copies all of them
+MOST_FILES, MOST_FOLDERS, MOST_BYTES, LARGEST_LIST, MOST_MEMORY = 50_000, 10_000, 4_000_000_000, 20_000_000, 300_000_000
 SPARE = 1_000_000_000  # bytes that stay free on the disk
 DAMAGED = "this packed add-on is damaged or not complete"
 NO_PLACE = {errno.EEXIST, errno.ENOENT, errno.ENOTDIR, errno.EINVAL, errno.ENAMETOOLONG}  # what the system says about a name that it cannot use
@@ -100,13 +101,13 @@ class Packed(_Addon):
     """A .gma. It is read from the front to the back, because one that is packed once more allows nothing else."""
 
     def __init__(self, path):
-        self.file, self.at = open(path, "rb"), 0
+        self.file, self.at = open(path, "rb", AHEAD), 0
         try:
             start = self.file.read(13).ljust(13, b"\0")
             self.size, = struct.unpack_from("<q", start, 5)
             self.file.seek(0)
             if start[0] == 0x5D:
-                self.stream = io.BufferedReader(_Unpacked(self.file), PIECE)
+                self.stream = io.BufferedReader(_Unpacked(self.file), AHEAD)
             else:
                 self.stream, self.size = self.file, os.fstat(self.file.fileno()).st_size
             self._read_head()
@@ -150,8 +151,8 @@ class Packed(_Addon):
             self.day = time.strftime("%Y-%m-%d", time.gmtime(seconds))
         except (OverflowError, OSError, ValueError):
             self.day = ""
-        while version > 1 and self._text():
-            pass  # what the add-on needs; the game's tool has never written anything there
+        if version > 1 and all(self._text() for _ in range(1000)):  # what the add-on needs; the game's tool has never written anything there
+            raise StudioError(DAMAGED)
         self.title, about, author = _line(self._text()), self._text(), _line(self._text())
         self.author = "" if author == "Author Name" else author
         self._describe(about)
@@ -188,7 +189,7 @@ class Folder(_Addon):
         top = {n.lower(): self.folder / n for n in os.listdir(self.folder)}
         if "modinfo.txt" in top:
             raise StudioError("this is a mod for GMod 9, and this program makes add-ons only for GMod 10, 12 and 13")
-        details = next((n for n in DETAILS if n in top and top[n].is_file() and not config.is_link(top[n]) and top[n].stat().st_size < PIECE), None)
+        details = next((n for n in DETAILS if n in top and not config.is_link(top[n]) and top[n].is_file() and top[n].stat().st_size < PIECE), None)
         text = decode(top[details].read_bytes()).lstrip("\ufeff") if details else "{}"  # old versions of Notepad put this mark in front
         if details == "info.txt":
             self.game = "gmod12"
@@ -243,12 +244,17 @@ def unpack(addon, folder):
         raise StudioError(f"this add-on has {size / 1e9:.1f} GB. That is more than this program can handle")
     if shutil.disk_usage(folder).free < size + SPARE:
         raise StudioError(f"this add-on needs {size / 1e9:.1f} GB, and there is not enough free space on the disk")
-    done = {"files": [], "bytes": 0, "left_out": [{"file": shown(n), "why": "a link to another place"} for n in addon.links], "damaged": []}
+    done, folders = {"files": [], "bytes": 0, "left_out": [{"file": shown(n), "why": "a link to another place"} for n in addon.links], "damaged": []}, set()
     for file in files:
         name, out = file.name.replace("\\", "/").lower(), None
         why = _unwanted(name)
         if not why:
-            target = folder.joinpath(*name.split("/"))
+            target, parent = folder.joinpath(*name.split("/")), name.rpartition("/")[0]
+            while parent and parent not in folders:
+                folders.add(parent)
+                parent = parent.rpartition("/")[0]
+            if len(folders) > MOST_FOLDERS:
+                raise StudioError(f"there are more than {MOST_FOLDERS} folders in this add-on")
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 out = open(target, "xb")
@@ -305,7 +311,7 @@ def _entries(folder):
 
 
 def _packed_in(folder):
-    return sorted((e for e in _entries(folder) if e.name.lower().endswith(PACKED) and e.is_file()), key=lambda e: e.stat().st_mtime)
+    return sorted((e for e in _entries(folder) if e.name.lower().endswith(PACKED) and e.is_file(follow_symlinks=False)), key=lambda e: e.stat().st_mtime)
 
 
 def downloaded():

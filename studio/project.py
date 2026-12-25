@@ -185,11 +185,10 @@ class Project:
         self.data = self._read()
 
     def _read(self):
-        built = self.folder / "built"
-        for place in (self.source, self.folder / "history", built, *(built / g for g in fields.GAMES), *(built / g / self.name for g in fields.GAMES)):
+        built, file = self.folder / "built", self.folder / "project.json"
+        for place in (file, self.source, self.folder / "history", built, *(built / g for g in fields.GAMES), *(built / g / self.name for g in fields.GAMES)):
             if is_link(place):
                 raise StudioError(f"{place} is a link to another place. This program does not write through links.")
-        file = self.folder / "project.json"
         try:
             if file.stat().st_size > LARGEST:
                 raise ValueError("it is far too large")
@@ -261,20 +260,20 @@ class Project:
         for backup in reversed(self._backups):
             _, target = self.path(backup["path"])
             copy = backup["copy"]
-            if copy is not None and (not re.fullmatch(r"\d+\.old", copy) or is_link(self._entry / copy)):
+            if copy is not None and (not re.fullmatch(r"\d+\.old", copy) or is_link(self._entry / copy) or not (self._entry / copy).is_file()):
                 raise StudioError(f"{copy!r} is not a saved file")
-            jobs.append((target, copy, None if copy is None else (self._entry / copy).read_bytes()))
-        for target, copy, data in jobs:
-            if data is None:
+            jobs.append((target, copy))
+        for target, copy in jobs:
+            if copy is None:
                 target.unlink(missing_ok=True)
             else:
-                write(target, data)
+                write(target, self._entry / copy)
                 same_time(self._entry / copy, target)
 
     def _keep(self, full):
         """Keep a file for undo. Returns the name of the copy."""
         copy = f"{len(self._backups)}.old"
-        write(self._entry / copy, full.read_bytes())
+        write(self._entry / copy, full)
         same_time(full, self._entry / copy)
         return copy
 

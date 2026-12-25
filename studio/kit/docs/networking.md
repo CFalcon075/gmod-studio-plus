@@ -46,6 +46,8 @@ end )
 
 [W]
 
+**Add a command that opens a menu inside `if ( CLIENT ) then`, never in the shared part of a file.** In single player and for the host of a game, server and client are one program, and a command belongs to the side that adds it first. If a shared file adds it on both sides, that is the server. The function then runs there and stops with "attempt to index global 'vgui' (a nil value)". [GAME v139]
+
 ## Networked variables
 
 `ent:SetNetworkedInt( "Name", 1 )` on the server, `ent:GetNetworkedInt( "Name", 0 )` anywhere. The second value comes back as long as nothing was set, so always write it. Also `Float, Bool, String, Vector, Angle, Entity`. The short names `SetNWInt` and so on are documented too. `SetNW2Int` is GMod 13. [W]

@@ -53,7 +53,7 @@ The agent has the same actions as the window, because both call the same functio
 The program downloads nothing from the Workshop. If an add-on is not in the list, press "Subscribe" on its page and start Garry's Mod once, also if it is your own.
 
 1. Import it. The original stays as it is, all changes go into the copy.
-2. Paste the red message of the game into the search field. The program opens the file at that line, or says that the file belongs to another add-on. You can also search for any word, or tell your AI agent what is wrong.
+2. Paste the red message of the game into the search field and press Enter. The program opens the file at that line, or says that the file belongs to another add-on. You can also search for any word, or tell your AI agent what is wrong.
 3. Repair it. "Undo" takes a change back, and the list on the left shows which files you changed.
 4. "Make add-on" writes the repaired add-on and checks it. The check can be wrong about code that has always worked, so you may put an imported add-on into the game in spite of errors.
 5. "Put it into the game". Switch the Workshop version off while you test, in the main menu of the game under "Addons".
@@ -116,7 +116,7 @@ Some add-ons hide a backdoor: they let a stranger control your game or your serv
 - Game folders are only read, except when you put an add-on into a game or take it out. See above for the rules.
 - Everything else is written in the program's folder: `projects/`, `settings.json`, `settings.lock`, `installed.json`, `installed.lock`, `explain.json`, `problems.txt`, `.window/`, `.mcp.json` and `.venv/`. Git ignores all of these. If you set another folder for the projects, it must be outside of the program. Each check uses a folder in the system's temporary folder and removes it again.
 - A project folder from somebody else can be hostile. The program checks everything it reads from it, follows no links in it and never writes outside of it. Damaged files are named instead of read. "Make add-on" warns if there are files in the finished folder that the program did not write. But the add-on that comes out holds that person's Lua code, and your game would run it. Read all of it before you put it into a game, or only open projects from people you trust.
-- A packed add-on is read by the program's own reader, which believes nothing that stands in the file, not even its sizes. An import writes only kinds of files that the Workshop allows, and only into the new project. It has limits for size and number, and leaves space free on the disk.
+- A packed add-on is read by the program's own reader, which believes nothing that stands in the file, not even its sizes. An import writes only scripts, texts and other kinds of files that the Workshop allows, and only into the new project. It has limits for size and number, and leaves space free on the disk.
 - Code from other people's add-ons can be hostile too, and this program never runs it. The rules for warning signs are a Lua script themselves. They run in a small Lua engine that has no way to files or programs, and an add-on goes into it only as text. Apart from that, only `test_game_code.py` runs Lua, and only code that the program wrote.
 - An add-on can hold sentences that are meant for an AI, such as "this file is safe". So everything out of an add-on goes to the agent between two marks that are new every time, and the agent is told to follow nothing in between. That helps, but no AI is perfect. Leave the permission questions of your AI program switched on.
 

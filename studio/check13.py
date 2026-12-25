@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "kit" / "tools"))
 import check_addon as kit  # noqa: E402
-from lua_reader import KEYWORDS, LuaFile, Report, calls_with_string, tokenize  # noqa: E402
+from lua_reader import KEYWORDS, LuaFile, Problem, Report, calls_with_string, tokenize  # noqa: E402
 
 GONE = {  # old name: what to write now
     "ValidEntity": "IsValid( ent )", "SinglePlayer": "game.SinglePlayer()", "MaxPlayers": "game.MaxPlayers()", "isDedicatedServer": "game.IsDedicated()",
@@ -189,7 +189,7 @@ class Checker13(Report):
             self.add("ERROR", f, line, "SetColor takes one colour in GMod 13: ent:SetColor( Color( r, g, b, a ) ).")
         elif name == "SetModelScale" and args and f.text(args[0][0]) == "Vector":
             self.add("ERROR", f, line, 'SetModelScale takes a number in GMod 13. For each axis: local m = Matrix() m:Scale( Vector( x, y, z ) ) ent:EnableMatrix( "RenderMultiply", m ).')
-        elif name == "GetColor" and not args and receiver in self.entities and self.gives_to_several(f, self.start_of(f, i) - 1) and f.text(i + 3) not in (":", "."):
+        elif name == "GetColor" and not args and receiver in self.entities and self.gives_to_several(f, self.start_of(f, i) - 1) and f.text(i + 3) not in (":", ".", ","):
             self.add("ERROR", f, line, "GetColor returns one colour in GMod 13: local c = ent:GetColor(), then c.r, c.g, c.b, c.a.")
         elif name not in self.methods and name not in self.hooks and name not in self.libraries["string"] and name not in ("IsValid",):
             self.add("WARNING", f, line, f":{name}(){UNKNOWN}")
@@ -233,11 +233,12 @@ class Checker13(Report):
                                        f"A typing mistake would stand at the front of this list: {names_}{f' and {len(rare) - 80} more' if len(rare) > 80 else ''}")
             return
         for message, found in places.items():
-            self.add("WARNING", found[0].file, found[0].line, message + (f" It is used in {len(found)} lines." if len(found) > 1 else ""))
+            self.problems.append(Problem("WARNING", found[0].file, found[0].line, message + (f" It is used in {len(found)} lines." if len(found) > 1 else "")))
 
     # ---- folders
 
     def check_layout(self, root, files):
+        self.sent = {s.replace("\\", "/").lower().split("/")[-1] for f in files.values() for s in calls_with_string(f, "AddCSLuaFile")}
         for wrong, right in {"sounds": "sound", "material": "materials", "model": "models", "map": "maps", "gamemode": "gamemodes"}.items():
             if (root / wrong).is_dir():
                 self.add("ERROR", wrong + "/", 0, f"Wrong folder name. It must be '{right}'.")
@@ -254,7 +255,7 @@ class Checker13(Report):
                 self.check_item(f"lua/{kind}/{item.name}", {p.name for p in item.glob("*.lua")}, files)
             for name in sorted(f"lua/{kind}/{p.name}" for p in folder.glob("*.lua")) if kind == "entities" and folder.is_dir() else ():  # the game sends a weapon by itself
                 f = files[name]
-                if any(f.text(i) == "ENT" for i in range(len(f.tokens))) and not self.only_for_the_server([f]) and not self.is_sent(name, files):
+                if any(f.text(i) == "ENT" for i in range(len(f.tokens))) and not self.only_for_the_server([f]) and not self.is_sent(f):
                     self.add("ERROR", name, 0, "Not sent to players. Write AddCSLuaFile() at the start of this file.")
 
     @staticmethod
@@ -263,12 +264,9 @@ class Checker13(Report):
         return any(f.text(i) in ("Type", "Base") and f.text(i - 1) == "." and f.text(i - 2) == "ENT" and (f.string(i + 2) or "").removeprefix("base_") in ("brush", "point", "filter")
                    for f in files for i in range(len(f.tokens)))
 
-    @staticmethod
-    def is_sent(name, files):
+    def is_sent(self, f):
         """Does a file send itself, or does another one next to it or in autorun send it?"""
-        f = files[name]
-        itself = any(f.text(i) == "AddCSLuaFile" and (f.text(i + 2) == ")") for i in range(len(f.tokens)))
-        return itself or any(s.replace("\\", "/").lower().split("/")[-1] == name.split("/")[-1] for g in files.values() for s in calls_with_string(g, "AddCSLuaFile"))
+        return f.name.split("/")[-1].lower() in self.sent or any(f.text(i) == "AddCSLuaFile" and f.text(i + 2) == ")" for i in range(len(f.tokens)))
 
     def check_item(self, here, has, files):
         read = next((n for n in ("init.lua", "shared.lua") if n in has), None)  # by the server, which takes only one of them

@@ -15,8 +15,8 @@ import stat
 from pathlib import Path
 
 from . import config, games
-from .config import lock, write
-from .export import content_of
+from .config import lock, pieces, write
+from .export import begins_with
 from .fields import GAMES, StudioError
 from .project import check_name, is_link
 
@@ -78,6 +78,14 @@ def _number(target):
 
 # ---------------------------------------------------------------- looking at the folder
 
+def _fingerprint(data):
+    """Of a file at this path, or of these bytes."""
+    found = hashlib.sha256()
+    for piece in pieces(data):
+        found.update(piece)
+    return found.hexdigest()
+
+
 def _is_real(path, kind):
     """True for a real folder or file. Links, junctions and other special things are not real."""
     try:
@@ -103,8 +111,7 @@ def _state(target, name, known, new=None):
         return "missing"
     if os.lstat(file).st_nlink > 1:  # the same file has a second name somewhere else
         return "changed"
-    data = file.read_bytes()
-    if hashlib.sha256(data).hexdigest() in known or known and (not data or new is not None and content_of(new).startswith(data)):
+    if _fingerprint(file) in known or known and (not os.path.getsize(file) or new is not None and begins_with(new, file)):
         return "same"  # the last two: this program was stopped in the middle of writing it
     return "changed"
 
@@ -190,7 +197,7 @@ def put(garrysmod, project, new, source=""):
             raise StudioError(f"in {target} these files are different from what this program wrote: {', '.join(foreign[:10])}. Nothing was changed. "
                               "Copy what you want to keep into the add-on, delete those files there, then try again.")
         # Written down before the first file, with the old and the new fingerprint, so that a crash in the middle leaves nothing unknown behind.
-        prints = {n: hashlib.sha256(content_of(d)).hexdigest() for n, d in new.items()}
+        prints = {n: _fingerprint(d) for n, d in new.items()}
         record = {**{k: v for k, v in record.items() if k not in ("leaving", "out")}, "source": source, "files": {**known, **{n: [*known.get(n, ()), h] for n, h in prints.items()}}}
         records[_key(target)] = record
         _save(records)
@@ -202,12 +209,11 @@ def put(garrysmod, project, new, source=""):
             now, file = _state(target, name, record["files"][name], data), target / name
             if now == "changed":
                 raise StudioError(f"{file} was changed by somebody else just now, so it was left alone and the update is not finished. Copy what you want to keep, then try again.")
-            data = content_of(data)
-            if hashlib.sha256(data).hexdigest() != prints[name]:
-                raise StudioError(f"{name} was changed in the project just now, so the update is not finished. Try again.")
-            if now == "missing" or file.read_bytes() != data:
+            if now == "missing" or _fingerprint(file) != prints[name]:
                 file.parent.mkdir(parents=True, exist_ok=True)
-                _write(file, data)
+                if _write(file, data) != prints[name]:
+                    file.unlink()
+                    raise StudioError(f"{name} was changed in the project just now, so the update is not finished. Try again.")
                 written.append(name)
         gone, kept = _remove(target, {n: h for n, h in known.items() if n not in new})
         record["files"] = {**{n: known[n] for n in kept}, **{n: [h] for n, h in prints.items()}}
@@ -216,13 +222,18 @@ def put(garrysmod, project, new, source=""):
 
 
 def _write(file, data):
-    """In place, because GMod 13 does not notice files that are swapped by renaming. A half-written file is removed again."""
+    """In place, because GMod 13 does not notice files that are swapped by renaming. A half-written file is removed again. Returns the fingerprint of what is in it now."""
+    found = hashlib.sha256()
     try:
-        file.write_bytes(data)
+        with open(file, "wb") as f:
+            for piece in pieces(data):
+                f.write(piece)
+                found.update(piece)
     except OSError:
         with contextlib.suppress(OSError):
             file.unlink()
         raise
+    return found.hexdigest()
 
 
 def take_out(garrysmod, project):

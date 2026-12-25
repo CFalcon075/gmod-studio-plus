@@ -7,7 +7,7 @@ The main trap: most tutorials and most AI knowledge describe GMod 13. Look here 
 | GMod 13 | GMod 10–12 | Source |
 |---|---|---|
 | `net.*`, `util.AddNetworkString` | `umsg`, `usermessage`, `datastream` | L13 |
-| `ent:SetColor( Color( r, g, b, a ) )` | `ent:SetColor( r, g, b, a )` | L13, W |
+| `ent:SetColor( Color( r, g, b, a ) )` | `ent:SetColor( r, g, b, a )`. v139 takes both | L13, W, GAME v139 |
 | `local c = ent:GetColor()` | `local r, g, b, a = ent:GetColor()` | L13, W |
 | `ent:SetModelScale( 2 )` | `ent:SetModelScale( Vector( 2, 2, 2 ) )`, client only, v26+ | W, CL |
 | `surface.CreateFont( "New", { font = "Arial", size = 24 } )` | `surface.CreateFont( "Arial", 24, 700, true, false, "New" )` | L13, W |

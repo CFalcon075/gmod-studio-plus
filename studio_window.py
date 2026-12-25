@@ -12,7 +12,7 @@ from studio import config, server  # noqa: E402
 
 
 class WindowApi:
-    """What a web page cannot do by itself: show the system's dialogs for files and folders."""
+    """What a web page cannot do by itself: show the system's dialogs for files and folders, and ask before the window closes."""
 
     def __init__(self):
         self._window = None
@@ -26,6 +26,10 @@ class WindowApi:
         import webview
         chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
         return chosen[0] if chosen else ""
+
+    def unsaved(self, yes):
+        """Somebody typed something into a file that is not saved yet, or it is saved now."""
+        self._window.confirm_close = bool(yes)
 
 
 ENOUGH_QUIET = 1800  # seconds
@@ -67,9 +71,10 @@ def main():
                 raise RuntimeError("The Microsoft Edge WebView2 Runtime is missing. You can get it from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2/")
             import webview
             api = WindowApi()
-            api._window = webview.create_window("GMod Studio Plus", address, js_api=api, width=1360, height=860, min_size=(900, 600), background_color="#4c5844")
+            api._window = webview.create_window("GMod Studio Plus", address, js_api=api, width=1360, height=860, min_size=(900, 600), background_color="#4c5844",
+                                                localization={"global.quitConfirmation": "Your changes in the open file are not saved yet. Close the program without saving them?"})
             webview.start(private_mode=False, storage_path=str(config.HOME / ".window"))
-            return
+            return server.finish(running)
         except Exception:
             note("The window could not be opened, so the program uses the web browser.\n" + traceback.format_exc())
     address = address.replace("/#", "/?browser#")  # the page then has a button that ends the program
@@ -78,6 +83,7 @@ def main():
     if not options.no_open:
         webbrowser.open(address)
     wait(running, options.no_open)
+    server.finish(running)
 
 
 def note(text):
