@@ -11,6 +11,8 @@ class StudioError(ValueError):
 
 Field = namedtuple("Field", "kind default label help group options", defaults=(None,))
 GAMES = {"gmod10": "GMod 10", "gmod12": "GMod 12", "gmod13": "GMod 13"}
+WORKSHOP_TYPES = ("weapon", "entity", "tool", "effects", "npc", "vehicle", "model", "map", "gamemode", "servercontent")  # the only words that the Workshop knows
+WORKSHOP_TAGS = ("fun", "roleplay", "scenic", "movie", "realism", "cartoon", "water", "comic", "build")
 HOLD_TYPES = ["pistol", "smg", "ar2", "shotgun", "rpg", "grenade", "melee", "physgun", "crossbow", "slam", "normal",
               "fist", "knife", "melee2", "passive", "duel", "camera", "magic", "revolver"]
 AMMO = ["none", "Pistol", "SMG1", "SMG1_Grenade", "AR2", "AR2AltFire", "Buckshot", "357", "XBowBolt", "RPG_Round", "Grenade", "slam"]

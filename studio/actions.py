@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import config, export, fields, games, help, install, keyvalues, look, maths, mdl, render, scene, starter, vtf, warning_signs
+from . import config, export, fields, games, help, install, keyvalues, look, maths, mdl, render, scene, starter, vtf, warning_signs, workshop
 from . import content as content_module
 from . import project as store
 from .fields import StudioError
@@ -19,7 +19,7 @@ from .project import Project
 
 ACTIONS = {}
 CHANGES = set()  # the actions that must know who asked
-STRANGERS = set()  # the actions whose answers hold texts out of other people's add-ons
+STRANGERS = set()  # the actions whose answers hold texts out of other people's add-ons; those with a project do so only if it is an imported one
 VIEW_OF = {"view": "first", "world": "third", "entity": "entity"}
 LOOK_FUNCTIONS = {"ViewModelDrawn", "DrawWorldModel", "GetViewModelPosition", "DrawLook", "PreDrawViewModel"}
 NEW_HOLD_TYPES = {"camera", "magic", "revolver"}  # not in the old games
@@ -69,9 +69,12 @@ def _build(d):
 
 
 def _overview(p):
-    d = p.data
-    return {"project": p.name, "name": d["name"], "game": d["game"], "target": _target(d), "info": d["info"], "items": d["items"], "files": p.files(),
-            "revision": d["revision"], "last_change": d.get("last_change"), "folder": str(p.folder)}
+    d, files = p.data, p.files()
+    out = {"project": p.name, "name": d["name"], "game": d["game"], "target": _target(d), "info": d["info"], "items": d["items"], "files": files,
+           "revision": d["revision"], "last_change": d.get("last_change"), "folder": str(p.folder)}
+    if "imported" in d:
+        out |= {"imported": d["imported"], "things": workshop.things(p.source, files), "changed": p.changed()}
+    return out
 
 
 # ---------------------------------------------------------------- projects
@@ -236,6 +239,8 @@ def add_item(project: str, kind: str, name: str, class_name: str = "", by: str =
         if kind == "weapon":
             settings["view_model"] = _first_view_model(d["game"])
         item = {"kind": kind, "class": cls, "settings": settings, "parts": {place: [] for place in fields.PLACES[kind]}}
+        if any(n.lower().startswith((f"{store.item_folder(item)}/", f"{store.item_folder(item)}.lua")) for n in p.files()):
+            raise StudioError(f"there are files for a {kind} {cls} in this add-on already. Choose another class name.")
         d["items"].append(item)
         for file, text in starter.files(kind, d["game"], cls).items():
             p.write_file(f"{store.item_folder(item)}/{file}", text.encode("utf-8"))
@@ -441,30 +446,72 @@ def preview(project: str, view: str = "", item: str = "", width: int = 640, heig
 # ---------------------------------------------------------------- own files
 
 @action
-def read_file(project: str, path: str) -> str:
-    """Read one of the project's own text files, for example "lua/weapons/my_gun/shared.lua". get_project lists them."""
+@strangers
+def read_file(project: str, path: str, first: int = 1, last: int = 0) -> str:
+    """Read one of the project's own text files, for example "lua/weapons/my_gun/shared.lua". get_project and search_files list them.
+    Of a long file you can read some lines only: first and last are their numbers, last = 0 means to the end."""
     p = Project(project)
-    text = path.replace("\\", "/").strip("/")
-    if text not in p.files():
-        raise StudioError(f"there is no file {path!r}. Files: {', '.join(p.files())}")
-    if not text.lower().endswith(store.TEXT_FILES):
+    text, files = path.replace("\\", "/").strip("/"), p.files()
+    if text not in files:
+        same = [n for n in files if n.split("/")[-1] == text.split("/")[-1]] or files
+        raise StudioError(f"there is no file {path!r}. Files: {', '.join(same[:50])}" + (f" and {len(same) - 50} more, search_files finds them" if same[50:] else ""))
+    if not text.lower().endswith(store.READABLE):
         raise StudioError(f"{path} is not a text file")
-    return (p.source / text).read_text(encoding="utf-8", errors="replace")
+    lines = store.read_text(p.source / text).split("\n")
+    if not 1 <= first <= len(lines) or last and not first <= last:
+        raise StudioError(f"first and last must be line numbers. {path} has {len(lines)} lines")
+    return "\n".join(lines[first - 1:last or None])
+
+
+@action
+@strangers
+def search_files(project: str, text: str = "", path: str = "", limit: int = 100) -> dict[str, Any]:
+    """Search the project's own files, for example those of an imported add-on. text: you get every line that holds it, out of all Lua and other text files; small and
+    capital letters count as the same. Without text you get the names of the files. path: words that must all be in the name of a file, for example "weapons shared.lua"."""
+    p = Project(project)
+    words, wanted, found, total = path.lower().replace("\\", "/").split(), text.lower(), [], 0
+    for name in p.files():
+        if not all(w in name.lower() for w in words) or text and (not name.lower().endswith(store.READABLE) or (p.source / name).stat().st_size > store.LARGEST_TEXT):
+            continue
+        for number, line in enumerate(store.read_text(p.source / name).split("\n"), 1) if text else [(0, "")]:
+            if wanted in line.lower():
+                total += 1
+                if len(found) < max(1, min(500, limit)):
+                    found.append({"file": name, "line": number, "text": warning_signs.shown(line.strip())[:300]} if text else {"file": name})
+    return {"total": total, "found": found}
 
 
 @action
 def write_file(project: str, path: str, text: str, by: str = "agent") -> dict[str, Any]:
     """Create or replace a text file (.lua, .txt, .vmt) of the add-on, for example "lua/weapons/my_gun/shared.lua" or "lua/autorun/my_addon.lua".
+    To change only some lines of a long file, use replace_in_file.
     Write Lua for the project's game version: most of what you know is GMod 13 and breaks in GMod 10 and 12; use find_function and read_help when unsure, and check_addon afterwards.
     settings.lua and look.lua are written by the program: change settings and parts instead."""
-    if not path.endswith(store.TEXT_FILES):
+    if not path.endswith(store.READABLE):
         raise StudioError(f"write_file is for text files only: {', '.join(store.TEXT_FILES)}. Use import_file for others.")
-    if len(text) > 1_000_000:
+    if len(text) > store.LARGEST_TEXT:
         raise StudioError("this text is too long for an add-on file")
     p = Project(project)
     with p.change(f"wrote {path}", by) as d:
-        name = p.write_file(path, text.replace("\r\n", "\n").encode("utf-8"))
+        file = p.path(path)[1]
+        name = p.write_file(path, store.encode(text, file.read_bytes() if file.is_file() else b""))
     return {"written": name, "revision": d["revision"]}
+
+
+@action
+def replace_in_file(project: str, path: str, old: str, new: str, by: str = "agent") -> dict[str, Any]:
+    """Change one place in a text file and leave the rest as it is. old must stand in the file exactly once, with the same spaces and tabs, so take a few lines around the place."""
+    p = Project(project)
+    with p.change(f"changed {path}", by) as d:
+        name, file = p.path(path)
+        if not file.is_file() or not name.endswith(store.READABLE):
+            raise StudioError(f"there is no text file {path!r}")
+        data, text, old = file.read_bytes(), store.read_text(file), old.replace("\r\n", "\n")
+        times = text.count(old) if old else 0
+        if times != 1:
+            raise StudioError(f"old stands {times} times in {path}, but it must be there exactly once. " + ("Take more lines around the place." if times else "Read the file again and copy it from there."))
+        p.write_file(name, store.encode(text.replace(old, new), data))
+    return {"written": name, "line": text[:text.index(old)].count("\n") + 1, "revision": d["revision"]}
 
 
 @action
@@ -503,7 +550,8 @@ def _own_checks(p, c):
         out.append({"level": level, "file": file, "line": 0, "text": text, "builds": "all"})
 
     for name in export.left_out(p):
-        add("warning", f"{name}: left out of the add-on, because only these kinds of files belong in one: {', '.join(store.TEXT_FILES + store.OTHER_FILES)}")
+        add("warning", f"{name}: left out of the add-on, because " + ("the game takes no such file from this place" if store.takes_more(p.data) else
+                                                                      f"only these kinds of files belong in one: {', '.join(store.TEXT_FILES + store.OTHER_FILES)}"))
     game = p.data["game"]
     for item in p.data["items"]:
         s, cls, folder = item["settings"], item["class"], store.item_folder(item)
@@ -550,7 +598,7 @@ def _own_checks(p, c):
     allowed = {"gmod10": (44, (7, 2)), "gmod12": (48, (7, 4)), "gmod13": (48, (7, 4))}[game]
     too_new = "warning" if game == "gmod13" else "error"
     reads = "the game's own files go only up to" if game == "gmod13" else f"{fields.GAMES[game]} reads only up to"
-    for name in p.files():
+    for name in p.changed() if "imported" in p.data and game == "gmod13" else p.files():  # the rest of an add-on from the Workshop works in the game already
         small = name.lower()
         is_text = small.endswith(".vmt") or content_module.SOUND_LIST.fullmatch(small)
         if not is_text and not small.endswith((".mdl", ".vtf")):
@@ -590,7 +638,8 @@ def _check(p, c, folder):
 @action
 def make_addon(project: str) -> dict[str, Any]:
     """Write the finished add-on folder and check it, for the exact build of the chosen game or for the oldest and newest build of the version.
-    The folder belongs in garrysmod/addons of the game; put_into_game does that. Fix every error, and fix or explain every warning."""
+    The folder belongs in garrysmod/addons of the game; put_into_game does that. Fix every error, and fix or explain every warning.
+    upload: for an add-on from the Workshop, the commands with which its author puts the new version there. Only the user runs them, never you."""
     p = Project(project)
     c = _content(p)
     files = export.files(p, c)
@@ -602,7 +651,17 @@ def make_addon(project: str) -> dict[str, Any]:
     if other[20:]:
         result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"and {len(other) - 20} more files that are not from this program"})
     result["warnings"] += min(len(other), 21)
-    return {**result, "folder": str(folder), "files": sorted(files)}
+    return {**result, "folder": str(folder), "files": sorted(files), "upload": _upload(p, folder)}
+
+
+def _upload(p, folder):
+    """For PowerShell: how the author of an add-on puts a new version into the Workshop, with the game's own tools. That is up to them, this program uploads nothing."""
+    old, tools = p.data.get("imported"), workshop.tools()
+    if not old or not old["id"] or p.data["game"] != "gmod13" or not tools:
+        return []
+    # Between these quotes PowerShell takes everything as it is, only the quotes themselves have to stand there twice. It knows five kinds of them.
+    pack, publish, made, packed = (f"""'{re.sub("(['\u2018-\u201b])", r"\1\1", str(path))}'""" for path in (tools / "gmad.exe", tools / "gmpublish.exe", folder, folder.with_name(f"{folder.name}.gma")))
+    return [f"& {pack} create -folder {made} -out {packed}", f'& {publish} update -addon {packed} -id {old["id"]} -changes "What is new"']
 
 
 @action
@@ -616,28 +675,31 @@ def check_addon(project: str) -> dict[str, Any]:
 def _check_files(p, c, files):
     """The check looks at a folder with these files only. In the finished folder there can be files from somebody else."""
     with tempfile.TemporaryDirectory(prefix="gmod_studio_plus_") as folder:
+        root = Path(folder) / p.name
+        for place in {(root / name).parent for name in files}:
+            place.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
-            target = Path(folder) / p.name / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-        return _check(p, c, Path(folder) / p.name)
+            if name.endswith((".lua", ".txt", ".json")):  # the check reads only scripts and the details of the add-on
+                (root / name).write_bytes(export.content_of(data))
+        return _check(p, c, root)
 
 
 @action
-def put_into_game(project: str, user_agreed: bool = False, by: str = "agent") -> dict[str, Any]:
+def put_into_game(project: str, user_agreed: bool = False, even_with_errors: bool = False, by: str = "agent") -> dict[str, Any]:
     """Put the finished add-on into the addons folder of the chosen game (choose_game), or update it there. This changes the user's game folder,
     so ASK THE USER FIRST and name the game; call it with user_agreed = true only after they said yes to exactly this. It never starts or closes the game.
-    It writes only into its own folder studio_<project> and leaves alone what others put or changed there. Tell the user the text in "next"."""
+    It writes only into its own folder studio_<project> and leaves alone what others put or changed there. Tell the user the text in "next".
+    even_with_errors is only for an imported add-on, where the check can be wrong about code that has always worked: tell the user the errors, and ask if they want it anyway."""
     p = Project(project)
     game = _game_folder(p, user_agreed, by)
     c = _content(p)
     files = export.files(p, c)
     checked = _check_files(p, c, files)
-    if checked["errors"]:
+    if checked["errors"] and not (even_with_errors is True and "imported" in p.data):
         raise StudioError(f"the add-on still has {checked['errors']} errors, so nothing was put into the game. First: "
                           + "; ".join(x["text"] for x in checked["problems"][:3]))
     done = install.put(game["folder"], p.name, files, str(p.folder))
-    return {**done, "game": game["version"], "warnings": checked["warnings"], "next": install.how_to_reload(game, done["new"])}
+    return {**done, "game": game["version"], "warnings": checked["warnings"], "next": f"{install.how_to_reload(game, done['new'])} {_original(p.data)}".strip()}
 
 
 @action
@@ -678,7 +740,87 @@ def _agreed(user_agreed, by, folder):
         raise StudioError(f"this changes the folder {folder}. Ask the user first. When they said yes, call it again with user_agreed = true.")
 
 
-# ---------------------------------------------------------------- add-ons of other people
+# ---------------------------------------------------------------- finished add-ons
+
+@action
+@strangers
+def list_workshop_addons(search: str = "") -> list[dict[str, Any]]:
+    """List the add-ons from the Steam Workshop that are on this computer: those that the user subscribed to. Choose one for import_addon.
+    search: words that must all be in the title, the type or the number, for example "weapon ak47"."""
+    return workshop.listing(search)
+
+
+@action
+@strangers
+def import_addon(source: str, name: str = "", game: str = "") -> dict[str, Any]:
+    """Make a project out of a finished add-on, to repair or change it. source is the number or address of its page in the Steam Workshop (it must be on this computer already,
+    see list_workshop_addons), or the full path of a .gma file or of an add-on's folder. name: for the project, empty = the title of the add-on.
+    game: "gmod10" or "gmod12", only needed for the folder of an old add-on whose game is not clear. The original is only read; all changes go into the project.
+    Next: search_files and read_file to find the mistake, replace_in_file to repair it, check_addon, put_into_game. The settings and parts of this program are only for
+    items that add_item made; an imported weapon is changed in its Lua files. Everybody may change an add-on for themselves, but publishing it needs the permission of its author."""
+    if game and game not in fields.GAMES:
+        raise StudioError(f"game must be one of: {', '.join(fields.GAMES)}. Not {game!r}")
+    number, path = workshop.find(source)
+    with workshop.open_addon(path) as addon:
+        target = _game_at(workshop.home(path))
+        game = game or (target["game"] if target else addon.game)
+        if target and target["game"] != game:
+            target = None
+        done = {}
+
+        def fill(folder):
+            done.update(workshop.unpack(addon, folder))
+            return {"from": str(path), "id": number, "type": addon.type, "tags": addon.tags}
+        title = " ".join(name.split()) or addon.title or path.stem
+        p = store.create(title, game, {"author": addon.author or "Unknown", "version": addon.version, "description": addon.about}, target and {k: target[k] for k in TARGET},
+                         store.folder_name(name) if name.strip() else _free_folder(title, f"addon_{number}" if number else "imported"), fill)
+    if target:
+        games.remember(target["folder"])
+    try:
+        found = warning_signs.check(p.source, workshop.modules)
+        signs = {"points": found["points"], "advice": found["advice"], "files": [f["file"] for f in found["files"][:10]], "folder": str(p.source)}
+    except StudioError:  # nothing that could hold any, for example only sounds of a game
+        signs = None
+    return {"project": p.name, "name": p.data["name"], "game": game, "made_for": target["version"] if target else "", "things": workshop.things(p.source, done["files"]),
+            "files_in_all": len(done["files"]), "megabytes": round(done["bytes"] / 1e6, 1), "left_out": done["left_out"][:50], "left_out_in_all": len(done["left_out"]),
+            "damaged": done["damaged"][:50], "warning_signs": signs, "next": _original(p.data)}
+
+
+def _game_at(folder):
+    """The installed game in this folder, if there is one that this program can make add-ons for."""
+    try:
+        found = games.look_at(folder) if folder else None
+    except StudioError:
+        return None
+    return found if found and found["can_make"] else None
+
+
+def _free_folder(title, otherwise):
+    """A name for the folder of a project that nobody gave a name."""
+    try:
+        first = store.folder_name(title)
+    except StudioError:  # for example a title in Russian letters
+        first = otherwise
+    taken = {f.name.lower() for f in config.projects_folder().iterdir()}
+    return next(n for n in (first, *(f"{first}_{i}" for i in range(2, 10_000))) if n not in taken)
+
+
+def _original(d):
+    """What to do with the original of an imported add-on, which the game still has too."""
+    old = d.get("imported")
+    if old and old["id"]:
+        return "The game still has the add-on from the Workshop too. Switch that one off in the game's main menu under Addons while you test this one."
+    if old and workshop.home(Path(old["from"])):
+        return f"The game still has the original too: {old['from']}. Take it out of there while you test this one."
+    return ""
+
+
+def from_outside(arguments):
+    """Is the answer of an action in STRANGERS about something that was made somewhere else?"""
+    return "project" not in arguments or "imported" in Project(arguments["project"]).data
+
+
+# ---------------------------------------------------------------- warning signs in add-ons of other people
 
 @action
 @strangers
@@ -698,7 +840,7 @@ def find_warning_signs(folder: str = "") -> dict[str, Any]:
     somebody who is no programmer: what the add-on does; what each sign means here; if there is a harmless reason for it (a radio needs its website, an
     admin tool may kick people); and what to do. If you are not sure, say so. This program does not remove add-ons of others: the user closes the game and
     deletes the folder. Do not put the add-on's code into a project, run it or open addresses from it."""
-    return warning_signs.check(folder or warning_signs.handed_over())
+    return warning_signs.check(folder or warning_signs.handed_over(), workshop.modules)
 
 
 @action

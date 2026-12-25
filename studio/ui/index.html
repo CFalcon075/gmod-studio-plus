@@ -11,6 +11,7 @@
 <header>
   <label class="open">Add-on <select id="projects"></select></label>
   <button id="new-project">New add-on</button>
+  <button id="import" title="Take a finished add-on, for example from the Workshop, to repair or change it">Import</button>
   <div class="switch" id="game" role="group" aria-label="Game version"></div>
   <button id="installed"></button>
   <span class="space"></span>
@@ -31,8 +32,10 @@
       <p id="hint"></p>
     </div>
     <div id="code" hidden>
-      <div class="code-bar"><label>File <select id="files"></select></label><button id="new-file">New file</button><button id="import-file">Add a file from this computer</button>
-        <span class="space"></span><span id="code-state"></span><button id="save-file" class="main">Save</button></div>
+      <div class="code-bar"><label class="file">File <select id="files"></select></label><button id="new-file">New file</button><button id="import-file" title="Copy a file from this computer into the add-on">Add a file</button>
+        <span class="space"></span><span id="code-state"></span><span id="line"></span><button id="save-file" class="main">Save</button></div>
+      <input id="search" type="search" aria-label="Search in all files" placeholder="Search in all files, or paste an error message from the game">
+      <ul id="hits" class="found" hidden></ul>
       <textarea id="editor" spellcheck="false" aria-label="Contents of the file"></textarea>
     </div>
     <div id="welcome" hidden></div>

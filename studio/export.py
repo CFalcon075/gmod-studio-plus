@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import look
 from .fields import StudioError
-from .project import OTHER_FILES, TEXT_FILES, check_name, is_link, item_folder, real_path, write
+from .project import OTHER_FILES, TEXT_FILES, check_name, is_link, item_folder, on_the_list, real_path, takes_more, write
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 NOTE = "-- Written by GMod Studio Plus. Changes in this file are lost the next time the add-on is made.\n"
@@ -314,27 +314,34 @@ def info_txt(data):
 
 def addon_json(data):
     """GMod 13 reads this only when an add-on is uploaded to the Workshop. In the addons folder it does no harm."""
-    kinds = {i["kind"] for i in data["items"]}
-    return json.dumps({"title": data["name"], "type": "weapon" if "weapon" in kinds else "entity", "tags": ["fun"], "ignore": ["*.psd", "gmod_studio_plus.json"]},
-                      indent=1, ensure_ascii=False) + "\n"
+    kinds, old = {i["kind"] for i in data["items"]}, data.get("imported", {})
+    return json.dumps({"title": data["name"], "type": old.get("type") or ("weapon" if "weapon" in kinds else "entity"), "tags": old.get("tags") or ["fun"],
+                       "ignore": ["*.psd", "gmod_studio_plus.json"]}, indent=1, ensure_ascii=False) + "\n"
 
 
 def left_out(project):
     """Files in source/ that have no place in an add-on, such as programs and drawings."""
-    return [n for n in project.files() if not n.lower().endswith(TEXT_FILES + OTHER_FILES)]
+    more = takes_more(project.data)
+    return [n for n in project.files() if not (n.lower().endswith(TEXT_FILES + OTHER_FILES) or more and on_the_list(n.lower()))]
+
+
+def content_of(data):
+    """The bytes of a file in the answer of files()."""
+    return data if isinstance(data, bytes) else data.read_bytes()
 
 
 def files(project, content):
-    """{name: bytes} of the finished add-on. All names are in small letters, because the servers of the old games find no others."""
+    """The finished add-on: {name: bytes, or the path of an own file, because an imported add-on can be larger than the memory}.
+    All names are in small letters, because the servers of the old games find no others."""
     data = project.data
-    if not data["items"]:
+    if not data["items"] and "imported" not in data:
         raise StudioError("this add-on is still empty, add a weapon or an entity first")
     out, skip = {}, set(left_out(project))
     for name in project.files():
         if name not in skip:
             if name.lower() in out:
                 raise StudioError(f"there are two files {name.lower()} that differ only in capital letters")
-            out[name.lower()] = (project.source / name).read_bytes()
+            out[name.lower()] = project.source / name
     game = data["game"]
     if game == "gmod13":
         out["addon.json"] = addon_json(data).encode("utf-8")
@@ -364,7 +371,9 @@ def build(project, new):
                 folder.rmdir()
                 folder = folder.parent
     for name, data in new.items():
-        write(real_path(target, name), data)
+        file, data = real_path(target, name), content_of(data)
+        if not file.is_file() or file.stat().st_size != len(data) or file.read_bytes() != data:
+            write(file, data)
     write(made, ("\n".join(sorted(new)) + "\n").encode("utf-8"))
     return target
 

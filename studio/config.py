@@ -21,9 +21,9 @@ DEFAULTS = {
 
 
 def is_link(path):
-    """True for a link or junction, so for a name that leads to another place."""
+    """True for a link or junction, so for a name that leads to another place. With an entry of os.scandir this is fast even for thousands of files."""
     try:
-        s = os.lstat(path)
+        s = path.stat(follow_symlinks=False) if isinstance(path, os.DirEntry) else os.lstat(path)
     except OSError:
         return False
     return stat.S_ISLNK(s.st_mode) or bool(getattr(s, "st_reparse_tag", 0) & 0x20000000)  # the bit that Windows sets on all kinds of links

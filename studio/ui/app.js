@@ -10,6 +10,8 @@ const GAMES = { gmod10: 'GMod 10', gmod12: 'GMod 12', gmod13: 'GMod 13' };
 const VIEWS = { first: 'In your hands', third: 'Held by a player', entity: 'The entity' };
 const WHERE = { first: 'view', third: 'world', entity: 'entity' };
 const PART_NAMES = { model: 'Model', sprite: 'Glow', text: 'Text' };
+const THINGS = { weapon: ['Weapons', 'weapons'], entity: ['Entities', 'entities'], tool: ['Tools', 'tools'] };    // in an imported add-on
+const TEXTS = /\.(lua|txt|vmt|properties|json|xml|csv|fgd)$/i;    // READABLE in studio/project.py
 
 const state = { project: null, item: '', row: 'settings', view: 'first', tab: 'first', fields: {}, bones: {}, file: '', dirty: false };
 
@@ -37,14 +39,22 @@ async function call(action, args = {}) {
 }
 
 let toastTimer;
-function toast(text, problem = false) {
+function toast(text, problem = false, seconds = problem ? 7 : 3) {
   // The program and the agent say view_fov, the window says View FOV.
   $('toast').textContent = text.replace(/\b[a-z]+(_[a-z]+)+\b/g, word => Object.values(state.fields).find(f => f[word])?.[word].label || word);
   $('toast').className = 'shown' + (problem ? ' problem' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').className = ''; }, problem ? 7000 : 3000);
+  toastTimer = setTimeout(() => { $('toast').className = ''; }, seconds * 1000);
 }
 const guard = job => async (...a) => { try { return await job(...a); } catch (e) { toast(e.message, true); refresh(true).catch(() => {}); } };
+
+// For a button whose job can take a while with a large add-on.
+const working = (text, job) => guard(async e => {
+  const button = e.currentTarget, old = button.textContent;
+  button.disabled = true;
+  button.textContent = text;
+  try { await job(); } finally { button.disabled = false; button.textContent = old; }
+});
 
 // ---------------------------------------------------------------- what is open
 
@@ -57,9 +67,10 @@ async function openProject(name, itemName) {
   if (!leaveCode()) { $('projects').value = state.project?.project || ''; return; }
   state.project = name ? await call('get_project', { project: name }) : null;
   try { localStorage.project = name || ''; } catch { /* a private window */ }
-  state.file = '';
+  state.file = $('search').value = '';
+  $('hits').hidden = true;
   view.forgetFiles();
-  openItem(itemName || state.project?.items[0]?.class || '');
+  await openItem(itemName || state.project?.items[0]?.class || '');
 }
 
 function openItem(name) {
@@ -68,7 +79,16 @@ function openItem(name) {
   state.bones = {};
   state.view = item()?.kind === 'entity' ? 'entity' : 'first';
   if (state.tab !== 'code') state.tab = state.view;
-  draw(false);
+  if (!item() && state.project?.imported) state.tab = 'code';
+  return draw(false);
+}
+
+async function openFile(file, line = 0) {
+  if (file !== state.file && !leaveCode()) return;
+  state.file = file;
+  state.tab = 'code';
+  await draw();
+  if (line) showLine(line);
 }
 
 function openRow(row, v) {
@@ -102,7 +122,7 @@ function drawTop() {
   $('installed').className = p?.target?.problem ? 'problem' : '';
   $('undo').disabled = !p?.last_change;
   $('undo').title = p?.last_change ? `Last change: ${p.last_change.label}` : '';
-  $('make').disabled = !p?.items.length;
+  $('make').disabled = !p?.items.length && !p?.imported;
   drawStatus();
 }
 
@@ -118,7 +138,9 @@ function ago(time) {
 
 async function switchGame(game) {
   if (game === state.project.game) return;
-  const ok = await ask('Change the game version?', [el('p', {}, `The add-on is then made and checked for ${GAMES[game]}. Starter code that nobody changed is switched too. Lua files that you or an agent changed stay as they are, so "Make add-on" may show new errors in them.`)], `Change to ${GAMES[game]}`);
+  const files = state.project.imported ? 'The imported files stay as they are. Code for one version often does not run in another, and "Make add-on" shows what has to change.' :
+    'Starter code that nobody changed is switched too. Lua files that you or an agent changed stay as they are, so "Make add-on" may show new errors in them.';
+  const ok = await ask('Change the game version?', [el('p', {}, `The add-on is then made and checked for ${GAMES[game]}. ${files}`)], `Change to ${GAMES[game]}`);
   if (ok) { await call('change_project', { project: state.project.project, game }); await refresh(); }
 }
 
@@ -151,7 +173,15 @@ function drawList() {
   const p = state.project, i = item(), rows = [];
   if (!p) { $('list').replaceChildren(); return; }
   const row = (key, text, v, extra = '') => el('button', { className: `row ${extra}`, 'aria-current': state.row === key && (!v || state.view === v), onclick: () => openRow(key, v), title: text }, text);
-  rows.push(el('h2', {}, 'Weapons and entities'));
+  if (p.imported) {
+    const file = (path, text) => el('button', { className: 'row', title: path, 'aria-current': state.tab === 'code' && state.file === path, onclick: guard(() => openFile(path)) }, text);
+    for (const [kind, [title]] of Object.entries(THINGS)) {
+      const mine = p.things.filter(t => t.kind === kind);
+      if (mine.length) rows.push(el('h2', {}, title), ...mine.map(t => file(t.files[0], t.name || t.class)));
+    }
+    if (p.changed.length) rows.push(el('h2', {}, 'Changed files'), ...p.changed.slice(0, 50).map(f => file(f, f.split('/').slice(-2).join('/'))));
+  }
+  rows.push(el('h2', {}, p.imported ? 'New weapons and entities' : 'Weapons and entities'));
   if (p.items.length > 1) rows.push(el('select', { 'aria-label': 'Weapon or entity', onchange: e => openItem(e.target.value) }, p.items.map(x => el('option', { value: x.class, selected: x === i }, x.settings.print_name || x.class))));
   if (i) rows.push(row('settings', p.items.length > 1 ? 'Settings' : `${i.settings.print_name || i.class}`));
   rows.push(el('div', { className: 'add' }, el('button', { onclick: guard(() => newItem('weapon')) }, '+ Weapon'), el('button', { onclick: guard(() => newItem('entity')) }, '+ Entity')));
@@ -175,7 +205,7 @@ async function newItem(kind) {
   if (!ok) return;
   const p = await call('add_item', { project: state.project.project, kind, name: name.value, class_name: cls.value });
   state.project = p;
-  openItem(p.items.at(-1).class);
+  await openItem(p.items.at(-1).class);
 }
 
 async function addPart(type, v) {
@@ -218,9 +248,10 @@ function drawTabs() {
 }
 
 function welcome() {
-  const start = el('button', { className: 'main', onclick: guard(newProject) }, 'New add-on');
+  const start = el('div', { className: 'buttons' }, el('button', { className: 'main', onclick: guard(newProject) }, 'New add-on'), el('button', { onclick: guard(importAddon) }, 'Import an add-on'));
   return state.project ? [el('h1', {}, state.project.name), el('p', {}, 'This add-on is still empty. Add a weapon or an entity on the left. It works from the start, then you change it step by step.')]
-    : [el('h1', {}, 'Make add-ons for Garry\'s Mod'), el('p', {}, 'Choose GMod 10, 12 or 13, start with a working weapon or entity, and change how it looks and what it does. An AI agent can work on the same add-on with you.'), start];
+    : [el('h1', {}, 'Make add-ons for Garry\'s Mod'), el('p', {}, 'Choose GMod 10, 12 or 13, start with a working weapon or entity, and change how it looks and what it does. An AI agent can work on the same add-on with you.'),
+      el('p', {}, 'Or import a finished add-on, for example one of yours from the Workshop, to repair or change it.'), start];
 }
 
 async function openTab(tab) {
@@ -298,15 +329,59 @@ function leaveCode() {
 }
 
 async function drawCode() {
-  const texts = state.project.files.filter(f => /\.(lua|txt|vmt)$/i.test(f));
-  if (!texts.includes(state.file)) { state.file = texts.find(f => f.includes(`/${state.item}/shared.lua`)) || texts[0] || ''; state.dirty = false; }
-  $('files').replaceChildren(...texts.map(f => el('option', { value: f, selected: f === state.file }, f)));
-  $('editor').disabled = $('save-file').disabled = !state.file;
+  const p = state.project, all = p.files.filter(f => TEXTS.test(f)), box = $('editor');
+  if (!all.includes(state.file)) { state.file = all.find(f => f.includes(`/${state.item}/shared.lua`)) || p.things?.[0]?.files[0] || all[0] || ''; state.dirty = false; }
+  // An imported add-on can have thousands of materials. The search finds those.
+  const texts = all.length > 1000 ? all.filter(f => !/\.vmt$/i.test(f) || f === state.file) : all, rest = all.length - texts.length;
+  $('files').replaceChildren(...texts.map(f => el('option', { value: f, selected: f === state.file }, f)), ...(rest ? [el('option', { disabled: true }, `and ${rest} materials, use the search`)] : []));
+  box.disabled = $('save-file').disabled = !state.file;
   if (state.dirty) { $('code-state').textContent = 'Not saved yet'; return; }
-  $('editor').value = state.file ? await call('read_file', { project: state.project.project, path: state.file }) : '';
+  const file = state.file, place = `${p.project}/${file}`, text = file ? await call('read_file', { project: p.project, path: file }).catch(e => { box.disabled = $('save-file').disabled = true; return e.message; }) : '';
+  if (file !== state.file) return;    // another one was chosen in the meantime
+  const [top, left] = box.dataset.place === place ? [box.scrollTop, box.scrollLeft] : [0, 0];
+  if (box.value !== text || box.dataset.place !== place) { box.value = text; box.setSelectionRange(0, 0); }
+  [box.scrollTop, box.scrollLeft, box.dataset.place] = [top, left, place];
   $('code-state').textContent = '';
+  showNumber();
 }
-$('files').onchange = e => { if (!leaveCode()) { e.target.value = state.file; return; } state.file = e.target.value; guard(drawCode)(); };
+$('files').onchange = guard(async e => { if (!leaveCode()) { e.target.value = state.file; return; } await openFile(e.target.value); });
+
+const showNumber = () => { $('line').textContent = state.file ? `Line ${$('editor').value.slice(0, $('editor').selectionStart).split('\n').length}` : ''; };
+document.addEventListener('selectionchange', () => { if (document.activeElement === $('editor')) showNumber(); });
+
+function showLine(line) {
+  const box = $('editor'), lines = box.value.split('\n'), n = Math.min(line, lines.length) - 1, from = lines.slice(0, n).reduce((sum, l) => sum + l.length + 1, 0);
+  box.focus();
+  box.setSelectionRange(from, from + lines[n].length);
+  box.scrollTop = (box.scrollHeight - 20) / lines.length * n - box.clientHeight / 3;    // 20: the free space above and below the text
+  box.scrollLeft = 0;
+  showNumber();
+}
+
+// ---- search in all files. An error message of the game names the file and the line, so a pasted one opens that place.
+
+let searchTimer, searchTurn = 0;
+const search = guard(async () => {
+  clearTimeout(searchTimer);
+  if (!state.project) return;
+  const typed = $('search').value.trim().toLowerCase(), turn = ++searchTurn, { project, files } = state.project;
+  const show = rows => { $('hits').hidden = !rows.length; $('hits').replaceChildren(...rows); $('hits').scrollTop = 0; };
+  if (!typed) return show([]);
+  const isIn = (text, file) => text.endsWith(file) && /^$|[\s/[("']$/.test(text.slice(0, -file.length));
+  const places = [...typed.replace(/\\/g, '/').matchAll(/([^:"\]]*\.lua):(\d+)/g)].map(m => ({ text: m[1], file: files.find(f => isIn(m[1], f.toLowerCase())), line: Number(m[2]) }));
+  const place = places.find(p => p.file);
+  if (place) { show([]); return openFile(place.file, place.line); }
+  if (places.length) return show([el('p', {}, `The mistake is in ${places[0].text.trim().replace(/^\[+/, '')}, line ${places[0].line}. This add-on has no such file, so it is in another one.`)]);
+  const words = typed.split(/\s+/), named = files.filter(f => TEXTS.test(f) && words.every(w => f.toLowerCase().includes(w)));
+  const found = await call('search_files', { project, text: typed, limit: 200 });
+  if (turn !== searchTurn) return;
+  const row = (file, line, text) => el('li', {}, el('button', { type: 'button', onclick: guard(() => openFile(file, line)) }, line ? `${file}, line ${line}` : file, text ? el('small', {}, text) : null));
+  show([el('p', {}, found.total > found.found.length ? `${found.found.length} of ${found.total} places shown. More words make the list shorter.` : `Found in ${found.total} ${found.total === 1 ? 'line' : 'lines'}${named.length ? ` and ${named.length} file names` : ''}`),
+    ...named.slice(0, 20).map(f => row(f, 0)), ...found.found.map(h => row(h.file, h.line, h.text))]);
+});
+$('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 300); };
+$('search').onkeydown = e => { if (e.key === 'Enter') search(); };
+
 $('editor').oninput = () => { state.dirty = true; $('code-state').textContent = 'Not saved yet'; };
 $('editor').onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); } };
 const saveCode = guard(async () => {
@@ -401,7 +476,8 @@ async function drawForm() {
 function projectForm() {
   const p = state.project;
   const row = (label, name, value, help) => field(label, el('input', { value, onchange: guard(async e => { await call('change_project', { project: p.project, [name]: e.target.value }); await refresh(); await loadProjects(); }) }), help);
-  return [row('Add-on name', 'name', p.name), row('Author', 'author', p.info.author), row('Version', 'version', p.info.version), row('Description', 'description', p.info.description)];
+  const from = p.imported && el('p', { className: 'field' }, el('small', {}, p.imported.id ? `Imported from the Workshop, number ${p.imported.id}` : `Imported from ${p.imported.from}`));
+  return [row('Add-on name', 'name', p.name), row('Author', 'author', p.info.author), row('Version', 'version', p.info.version), row('Description', 'description', p.info.description), from].filter(Boolean);
 }
 
 async function removeItem(i) {
@@ -547,29 +623,96 @@ async function newProject() {
 
 async function makeAddon() {
   if (state.dirty) await saveCode();
-  toast('Making the add-on');
-  const r = await call('make_addon', { project: state.project.project }), target = state.project.target;
+  toast('Making the add-on', false, 600);
+  const r = await call('make_addon', { project: state.project.project }), target = state.project.target, old = state.project.imported;
   const there = target && !target.problem ? (await call('list_installed', { project: state.project.project })).find(i => i.there && i.game_folder.toLowerCase() === target.folder.toLowerCase()) : null;
   $('toast').className = '';
-  const line = p => el('li', { className: p.level }, el('b', {}, [p.level === 'error' ? 'Error' : 'Warning', p.file && ` in ${p.file}`, p.line ? `, line ${p.line}` : '', p.builds !== 'all' ? ` (only in build ${p.builds})` : ''].filter(Boolean).join('')), p.text);
+  const problems = new Map();    // the same one in many lines of a file is one entry
+  for (const p of r.problems) {
+    const key = JSON.stringify([p.level, p.file, p.builds, p.text]);
+    if (problems.has(key)) problems.get(key).lines.push(p.line); else problems.set(key, { ...p, lines: [p.line] });
+  }
+  const inLines = ({ lines }) => !lines[0] ? '' : lines.length === 1 ? `, line ${lines[0]}` : `, lines ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ` and ${lines.length - 5} more` : ''}`;
+  const open = p => state.project.files.includes(p.file) && TEXTS.test(p.file) ? el('button', { type: 'button', onclick: next(() => openFile(p.file, p.line)) }, 'Open') : null;
+  const line = p => el('li', { className: p.level }, open(p), el('b', {}, [p.level === 'error' ? 'Error' : 'Warning', p.file && ` in ${p.file}`, inLines(p), p.builds !== 'all' ? ` (only in build ${p.builds})` : ''].filter(Boolean).join('')), p.text);
+  const put = () => inGame('put_into_game', null, !r.ok), copying = 'Copying the files';
   await ask(r.ok ? 'The add-on is ready' : 'The add-on has errors', [
-    el('p', {}, r.ok ? `Checked for ${r.checked_for}. ${r.warnings ? 'Please read the warnings.' : 'Nothing wrong was found.'}` : `Checked for ${r.checked_for}. It will probably not work until the errors are fixed. An AI agent can do that.`),
-    el('ul', { className: 'problems' }, r.problems.map(line)),
-    el('p', {}, there ? `It is already in your game, ${target.version}. You can put the new version there.` : target && !target.problem && !r.ok ? `When the errors are fixed, the program can put it into your game, ${target.version}.` : target && !target.problem ? `The program can put it into your game, ${target.version}. It uses its own folder there and does not touch other add-ons.` :
+    el('p', {}, r.ok ? `Checked for ${r.checked_for}. ${!r.warnings ? 'Nothing wrong was found.' : old ? 'Please read the warnings. A function that the program does not know can come from another add-on that this one needs, such as a weapon base.' : 'Please read the warnings.'}` : `Checked for ${r.checked_for}. ${old ? 'Fix the errors, or let an AI agent do it. But the check can be wrong about an add-on that was made somewhere else. If this one has always worked, you can put it into the game anyway.' : 'It will probably not work until the errors are fixed. An AI agent can do that.'}`),
+    el('ul', { className: 'problems' }, [...problems.values()].slice(0, 200).map(line)), problems.size > 200 ? el('p', {}, `And ${problems.size - 200} more.`) : null,
+    el('p', {}, there ? `It is already in your game, ${target.version}. You can put the new version there.` : target && !target.problem && !r.ok && !old ? `When the errors are fixed, the program can put it into your game, ${target.version}.` : target && !target.problem ? `The program can put it into your game, ${target.version}. It uses its own folder there and does not touch other add-ons.` :
       'Copy this folder into garrysmod/addons of the game. Or press "Choose your game" at the top, then the program does it for you.'), el('div', { className: 'copy' }, r.folder),
-    el('p', {}, 'The check reads the files. Only the game itself can show if everything works.')], '',
+    el('p', {}, 'The check reads the files. Only the game itself can show if everything works.'),
+    r.upload.length ? el('details', {}, el('summary', {}, 'Is it your own add-on? How to update it in the Workshop'),
+      el('p', {}, 'This program uploads nothing. The tools of the game do that: start Steam, open Windows PowerShell and paste the first line. It packs the add-on. Then paste the second one, with your own words about what is new.'),
+      r.upload.map(text => [el('div', { className: 'copy' }, text), copyButton(text)]).flat(), el('p', {}, 'If somebody else made the add-on, ask them first. The Workshop does not allow changed copies without the permission of the author.')) : null], '',
   { cancel: 'Close', extra: [there ? el('button', { onclick: guard(() => inGame('take_out_of_game', there)) }, 'Take it out of the game') : null, el('button', { className: target ? '' : 'main', onclick: guard(() => api('open_folder', { folder: r.folder })) }, 'Open the folder'),
-    r.ok && target && !target.problem ? el('button', { className: 'main', onclick: guard(() => inGame('put_into_game')) }, there ? 'Update it in the game' : 'Put it into the game') : null].filter(Boolean) });
+    (r.ok || old) && target && !target.problem ? el('button', { className: 'main', onclick: working(copying, put) }, `${there ? 'Update it in the game' : 'Put it into the game'}${r.ok ? '' : ' anyway'}`) : null].filter(Boolean) });
 }
 
 // Only ever starts with a click of the person at the window.
-async function inGame(action, place) {
-  const r = await call(action, place ? { project: place.project, game_folder: place.game_folder } : { project: state.project.project });
+async function inGame(action, place, anyway = false) {
+  const r = await call(action, place ? { project: place.project, game_folder: place.game_folder } : { project: state.project.project, even_with_errors: anyway });
   $('dialog').close();
   const put = action === 'put_into_game';
   await ask(put ? (r.new ? 'It is in the game' : 'Updated in the game') : 'Taken out of the game', [
     el('p', {}, put ? (r.new ? `The add-on is now in ${r.game}.` : r.written.length || r.removed.length ? `${r.written.length + r.removed.length} files changed in ${r.game}.` : `Nothing had changed since the last time in ${r.game}.`) : `${r.removed.length} files were removed from ${r.game}.`),
     r.note ? el('p', {}, r.note) : null, r.left_alone.length ? el('div', { className: 'copy' }, r.left_alone.join('\n')) : null, el('p', {}, r.next), el('div', { className: 'copy' }, r.folder)].filter(Boolean), '', { cancel: 'Close' });
+}
+
+// ---- finished add-ons, from the Workshop or from a folder
+
+async function importAddon() {
+  if (!leaveCode()) return;
+  const words = el('input', { type: 'search', placeholder: 'Words from the name, for example: ak47' }), list = el('ul', { className: 'found steady' }, el('p', {}, 'Looking for your add-ons'));
+  const from = el('input', { placeholder: 'Number or address of its Workshop page, or a .gma file or folder', 'aria-label': 'The add-on' }), waiting = el('p', {}), start = el('button', { className: 'main' }, 'Import');
+  const say = (text, problem = false) => { waiting.textContent = text; waiting.className = problem ? 'problem' : ''; };
+  let all = null;
+  const show = () => {
+    const wanted = words.value.toLowerCase().split(/\s+/), found = (all || []).filter(a => wanted.every(w => `${a.id} ${a.title} ${a.type}`.toLowerCase().includes(w)));
+    const row = a => el('li', {}, el('button', { type: 'button', disabled: !!a.problem, 'aria-current': from.value === a.id, onclick: () => { from.value = a.id; say(''); show(); } },
+      a.title || `Number ${a.id}`, el('small', {}, a.problem ? `Cannot be used: ${a.problem}` : [a.type, a.day, `${a.megabytes || 'less than 0.1'} MB`].filter(Boolean).join(', '))));
+    if (all) list.replaceChildren(...(found.length ? found.map(row) : [el('p', {}, all.length ? 'Nothing has these words in its name.' : 'There are no add-ons from the Workshop on this computer. Press Subscribe on the page of one, then start Garry\'s Mod once, so that Steam downloads it.')]));
+  };
+  words.oninput = show;
+  words.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  from.oninput = show;
+  const bring = async () => {
+    if (start.disabled) return;
+    if (!from.value.trim()) return say('Choose an add-on first.', true);
+    start.disabled = true;
+    say('Copying the files. With a large add-on this takes a while.');
+    try {
+      const r = await call('import_addon', { source: from.value }), here = waiting.isConnected && $('dialog').open;
+      await loadProjects(here ? r.project : undefined);
+      if (!here) return toast(`${r.name} is imported. Choose it at the top.`);
+      await openProject(r.project);
+      next(() => showImported(r))();
+    } catch (e) { say(e.message, true); } finally { start.disabled = false; }    // a toast would be behind the dialog
+  };
+  start.onclick = bring;
+  from.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); bring(); } };
+  const choose = kind => window.pywebview?.api?.[`choose_${kind}`] && el('button', { type: 'button', onclick: async () => { const f = await window.pywebview.api[`choose_${kind}`](); if (f) { from.value = f; show(); } } }, kind === 'file' ? 'Choose a file' : 'Choose a folder');
+  ask('Import an add-on', [
+    el('p', {}, 'The program makes a copy that you can repair or change. The add-on itself stays as it is. These are your add-ons from the Workshop:'),
+    el('div', { className: 'field' }, words), list, field('Or another one', el('div', { className: 'line' }, from, choose('file') || null, choose('folder') || null), 'For example an add-on for GMod 10 or 12 from its folder.'), waiting],
+  '', { cancel: 'Close', extra: [start] });
+  try { all = await call('list_workshop_addons'); show(); } catch (e) { list.replaceChildren(el('p', { className: 'problem' }, e.message)); }
+}
+
+function showImported(r) {
+  const inside = Object.entries(THINGS).map(([kind, [, many]]) => [r.things.filter(t => t.kind === kind).length, kind, many]).filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  const signs = r.warning_signs?.points >= 4 ? r.warning_signs : null, names = rows => el('ul', { className: 'problems' }, rows.map(x => el('li', {}, x)));
+  return ask(`Imported: ${r.name}`, [
+    el('p', {}, `This copy has ${r.files_in_all} files, ${r.megabytes} MB${inside.length ? `. In it: ${inside.join(', ')}` : ''}. The add-on itself stays as it is.`),
+    signs ? el('p', { className: 'problem' }, `The program found warning signs in it. ${signs.advice}`) : null,
+    r.damaged.length ? [el('p', { className: 'problem' }, 'These files are damaged. Unsubscribe and subscribe again, so that Steam downloads the add-on anew:'), names(r.damaged)] : null,
+    r.left_out_in_all ? el('details', {}, el('summary', {}, `${r.left_out_in_all} ${r.left_out_in_all === 1 ? 'file was' : 'files were'} left out`), names(r.left_out.map(x => `${x.file}: ${x.why}`)),
+      r.left_out_in_all > r.left_out.length ? el('p', {}, `And ${r.left_out_in_all - r.left_out.length} more.`) : null) : null,
+    el('h3', {}, 'What now?'),
+    el('p', {}, 'Does the game show an error message about this add-on? Paste it into the search field above the file, and the program opens the right line. Or tell your AI agent what is wrong, it can work on this copy too. Then press "Make add-on".'),
+    r.next ? el('p', {}, r.next) : null,
+    el('p', {}, 'You can change it for yourself. If somebody else made it, ask them before you publish a changed copy.')].flat(), '',
+  { cancel: 'Close', type: false, extra: signs ? [el('button', { className: 'main', onclick: next(async () => showSigns(await call('find_warning_signs', { folder: signs.folder }))) }, 'Show the warning signs')] : [] });
 }
 
 // ---- add-ons of other people. Their names, lines and hidden texts come from strangers, so they are only ever shown as text and never as a link.
@@ -683,9 +826,10 @@ async function helpPages() {
   await ask('Help pages', [el('div', { className: 'book' }, el('div', { style: 'display:flex;flex-direction:column;gap:8px;min-height:0' }, search, list), page)], '', { wide: true, cancel: 'Close' });
 }
 
+const copyButton = text => el('button', { type: 'button', onclick: async e => { const b = e.currentTarget; await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } }, 'Copy');
+
 async function agentHelp() {
-  const setup = await (await api('agent_setup')).json();
-  const copy = text => el('button', { type: 'button', onclick: async () => { await navigator.clipboard.writeText(text); toast('Copied'); } }, 'Copy');
+  const setup = await (await api('agent_setup')).json(), copy = copyButton;
   await ask('Connect an AI agent', [
     el('p', {}, 'An AI agent can do everything this window does. You see its changes here at once, and "Undo" takes them back.'),
     el('h3', {}, 'Claude desktop app'),
@@ -709,10 +853,11 @@ $('projects').onchange = guard(async e => {
   try { await openProject(e.target.value); } finally { if (state.project) $('projects').value = state.project.project; }  // a damaged one does not open
 });
 $('new-project').onclick = guard(newProject);
+$('import').onclick = guard(importAddon);
 $('undo').onclick = guard(async () => { if (!leaveCode()) return; const r = await call('undo', { project: state.project.project }); view.forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
 $('check').onclick = guard(checkAddon);
 $('help').onclick = guard(helpPages);
-$('make').onclick = guard(makeAddon);
+$('make').onclick = working('Make add-on', makeAddon);
 $('installed').onclick = guard(chooseGame);
 $('agent').textContent = 'Connect an AI agent';
 $('agent').onclick = guard(agentHelp);

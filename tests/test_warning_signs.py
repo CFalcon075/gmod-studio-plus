@@ -77,11 +77,11 @@ class Signs(unittest.TestCase):
         # Nobody can hide a script for a newer game behind the file of GMod 9.
         self.assertGreaterEqual(check({"ModInfo.txt": '"ModInfo"\n{\n}\n', "lua/autorun/x.lua": FETCH})["points"], 8)
 
-    def test_gmod13_is_named_as_little_tried(self):
+    def test_gmod13_has_a_note_of_its_own(self):
         new = check({"addon.json": "{}", "lua/autorun/x.lua": 'http.Fetch( "http://harmless-test.invalid/", function( text )\n\tRunString( text )\nend )\n'})
         self.assertGreaterEqual(new["points"], 8)
-        self.assertIn("were not tried on many add-ons", " ".join(new["notes"]))
-        self.assertNotIn("were not tried on many add-ons", " ".join(check({"info.txt": INFO})["notes"]))
+        self.assertIn("a harmless reason more often", " ".join(new["notes"]))
+        self.assertNotIn("a harmless reason more often", " ".join(check({"info.txt": INFO})["notes"]))
 
     def test_modules_of_the_addon_and_its_neighbours_are_no_programs(self):
         use = {"info.txt": INFO, "lua/autorun/x.lua": 'require( "sample_words" )\n'}
@@ -275,7 +275,7 @@ class ForTheAgent(unittest.TestCase):
         self.assertEqual(inside["advice"], "Take it out.")
 
     def test_every_action_that_reads_foreign_addons_is_marked(self):
-        self.assertEqual(actions.STRANGERS, {"list_addons", "find_warning_signs", "read_addon_lines"})
+        self.assertEqual(actions.STRANGERS, {"list_addons", "find_warning_signs", "read_addon_lines", "list_workshop_addons", "import_addon", "read_file", "search_files"})
 
     def test_without_the_button_there_is_no_addon(self):
         file = HOME / "explain.json"

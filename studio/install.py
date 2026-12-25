@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import config, games
 from .config import lock, write
+from .export import content_of
 from .fields import GAMES, StudioError
 from .project import check_name, is_link
 
@@ -103,7 +104,7 @@ def _state(target, name, known, new=None):
     if os.lstat(file).st_nlink > 1:  # the same file has a second name somewhere else
         return "changed"
     data = file.read_bytes()
-    if hashlib.sha256(data).hexdigest() in known or known and (not data or new is not None and new.startswith(data)):
+    if hashlib.sha256(data).hexdigest() in known or known and (not data or new is not None and content_of(new).startswith(data)):
         return "same"  # the last two: this program was stopped in the middle of writing it
     return "changed"
 
@@ -167,7 +168,7 @@ def _remove(target, names):
 # ---------------------------------------------------------------- putting in and taking out
 
 def put(garrysmod, project, new, source=""):
-    """new: {file name: bytes}. source: the project's own folder. Writes only files that differ. Returns what was done."""
+    """new: the answer of export.files(). source: the project's own folder. Writes only files that differ. Returns what was done."""
     new = {n.lower(): data for n, data in new.items()}
     for name in new:
         if check_name(name)[0] == MARKER:
@@ -189,7 +190,7 @@ def put(garrysmod, project, new, source=""):
             raise StudioError(f"in {target} these files are different from what this program wrote: {', '.join(foreign[:10])}. Nothing was changed. "
                               "Copy what you want to keep into the add-on, delete those files there, then try again.")
         # Written down before the first file, with the old and the new fingerprint, so that a crash in the middle leaves nothing unknown behind.
-        prints = {n: hashlib.sha256(d).hexdigest() for n, d in new.items()}
+        prints = {n: hashlib.sha256(content_of(d)).hexdigest() for n, d in new.items()}
         record = {**{k: v for k, v in record.items() if k not in ("leaving", "out")}, "source": source, "files": {**known, **{n: [*known.get(n, ()), h] for n, h in prints.items()}}}
         records[_key(target)] = record
         _save(records)
@@ -201,6 +202,9 @@ def put(garrysmod, project, new, source=""):
             now, file = _state(target, name, record["files"][name], data), target / name
             if now == "changed":
                 raise StudioError(f"{file} was changed by somebody else just now, so it was left alone and the update is not finished. Copy what you want to keep, then try again.")
+            data = content_of(data)
+            if hashlib.sha256(data).hexdigest() != prints[name]:
+                raise StudioError(f"{name} was changed in the project just now, so the update is not finished. Try again.")
             if now == "missing" or file.read_bytes() != data:
                 file.parent.mkdir(parents=True, exist_ok=True)
                 _write(file, data)

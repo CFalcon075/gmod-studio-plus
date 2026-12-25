@@ -29,6 +29,16 @@ MOST_ITEMS, MOST_PARTS = 100, 500  # weapons and entities in an add-on, parts in
 TEXT_FILES = (".lua", ".txt", ".vmt")
 OTHER_FILES = (".mdl", ".vvd", ".vtx", ".phy", ".ani", ".vtf", ".wav", ".mp3", ".pcf")
 TOP_FOLDERS = ("lua", "models", "materials", "sound", "particles", "data", "settings", "scripts")
+# What else GMod 13 takes. This is the list of files that may go to the Workshop, from AddonWhiteList.h in https://github.com/Facepunch/gmad
+_CONTENT = (r"(?:scenes/.+\.vcd|particles/.+\.pcf|resource/fonts/.+\.ttf|scripts/vehicles/.+\.txt|resource/localization/.+/.+\.properties|maps/.+\.(?:bsp|nav|ain)|maps/thumb/.+\.png|"
+            r"sound/.+\.(?:wav|mp3|ogg)|materials/.+\.(?:vmt|vtf|png|jpe?g)|materials/colorcorrection/.+\.raw|models/.+\.(?:mdl|phy|ani|vvd|vtx))")
+WORKSHOP_FILES = re.compile(rf"lua/.+\.lua|maps/.+\.lmp|(?:gamemodes/.+/content/)?{_CONTENT}|gamemodes/[^/]+/[^/]+\.(?:txt|fgd)|gamemodes/.+/(?:logo|icon24)\.png|"
+                            r"gamemodes/.+/(?:gamemode|entities/(?:effects|weapons|entities))/.+\.lua|gamemodes/.+/backgrounds/.+\.(?:png|jpe?g)|"
+                            r"data_static/.+\.(?:txt|dat|json|xml|csv)|shaders/fxc/.+\.vcs")
+READABLE = (*TEXT_FILES, ".properties", ".json", ".xml", ".csv", ".fgd")
+LONGEST_NAME = 250
+LARGEST_TEXT = 2_000_000  # bytes of a text file that can be shown and changed
+WESTERN = "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in range(256))  # what a letter was in most files from before UTF-8
 WRITTEN_BY_PROGRAM = ("settings.lua", "look.lua")
 WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"{n}{i}" for n in ("com", "lpt") for i in range(1, 10))}
 RESERVED = {"weapon_base", "gmod_tool", "gmod_camera", "base_gmodentity", "base_entity", "base_anim", "weapon_pistol", "weapon_357", "weapon_smg1",
@@ -53,6 +63,51 @@ def check_name(name):
                                          for p in parts)):
         raise StudioError(f"{name!r} is not a file name that may go into an add-on")
     return parts
+
+
+def same_time(old, new):
+    """Give a copy the time of the file that it was made from, because Project.changed() goes by that."""
+    s = old.stat()
+    os.utime(new, ns=(s.st_atime_ns, s.st_mtime_ns))
+
+
+def takes_more(data):
+    """GMod 13 and add-ons that were made somewhere else (import_addon) have more kinds of files and all kinds of names."""
+    return data["game"] == "gmod13" or "imported" in data
+
+
+def on_the_list(name):
+    """May a file with this name, in small letters, go to the Workshop?"""
+    return len(name) <= LONGEST_NAME and WORKSHOP_FILES.fullmatch(name) is not None
+
+
+def decode(data):
+    """The text of a file, with a plain \n at the end of every line."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = "".join(WESTERN[b] for b in data)
+    return text.replace("\r\n", "\n")
+
+
+def read_text(file):
+    size = file.stat().st_size
+    if size > LARGEST_TEXT:
+        raise StudioError(f"{file.name} has {size / 1e6:.1f} MB. This program shows and changes only texts of up to {LARGEST_TEXT // 1_000_000} MB")
+    return decode(file.read_bytes())
+
+
+def encode(text, old=b""):
+    """The other way round. Line ends and the way of writing letters stay as they are in the old file, so that only the change itself is different."""
+    text = text.replace("\r\n", "\n")
+    if b"\r\n" in old:
+        text = text.replace("\n", "\r\n")
+    try:
+        old.decode("utf-8")
+    except UnicodeDecodeError:
+        if set(text) <= set(WESTERN):
+            return bytes(map({letter: b for b, letter in enumerate(WESTERN)}.get, text))
+    return text.encode("utf-8")
 
 
 def real_path(root, name):
@@ -88,6 +143,10 @@ def _clean(data, name):
             build = target["build"]
             out["target"] = {"folder": _text(target["folder"]), "build": None if build is None else int(build), "builds": [int(b) for b in target["builds"]],
                              "version": _text(target["version"]), "sure": _text(target["sure"])}
+        if (old := data.get("imported")) is not None:
+            if not re.fullmatch(r"\d{0,20}", old["id"]) or old["type"] not in fields.WORKSHOP_TYPES or not set(old["tags"]) <= set(fields.WORKSHOP_TAGS) or not math.isfinite(old["time"]):
+                raise StudioError("what it says about the imported add-on is not possible")
+            out["imported"] = {"from": _text(old["from"]), "id": old["id"], "type": old["type"], "tags": list(old["tags"])[:2], "time": float(old["time"])}
         if (last := data.get("last_change")) is not None:
             out["last_change"] = {"label": _text(last["label"]), "by": "agent" if last["by"] == "agent" else "you", "time": float(last["time"])}
             if not math.isfinite(out["last_change"]["time"]):
@@ -203,25 +262,34 @@ class Project:
             copy = backup["copy"]
             if copy is not None and (not re.fullmatch(r"\d+\.old", copy) or is_link(self._entry / copy)):
                 raise StudioError(f"{copy!r} is not a saved file")
-            jobs.append((target, None if copy is None else (self._entry / copy).read_bytes()))
-        for target, data in jobs:
+            jobs.append((target, copy, None if copy is None else (self._entry / copy).read_bytes()))
+        for target, copy, data in jobs:
             if data is None:
                 target.unlink(missing_ok=True)
             else:
                 write(target, data)
+                same_time(self._entry / copy, target)
+
+    def _keep(self, full):
+        """Keep a file for undo. Returns the name of the copy."""
+        copy = f"{len(self._backups)}.old"
+        write(self._entry / copy, full.read_bytes())
+        same_time(full, self._entry / copy)
+        return copy
 
     # ---- files in source/. Changes only inside change().
 
     def path(self, name):
         """Check a file name from outside and return the full path. Only add-on files with known endings are allowed."""
         text = name.replace("\\", "/").strip().strip("/")
-        parts = text.split("/")
-        if len(parts) < 2 or parts[0].lower() not in TOP_FOLDERS:
-            raise StudioError(f"{name!r} must start with one of these folders: {', '.join(TOP_FOLDERS)}")
-        if text != text.lower() or not re.fullmatch(r"[a-z0-9_\-./]+", text) or any(p.strip(".") == "" for p in parts):
+        parts, more = text.split("/"), takes_more(self.data)
+        if not (more and on_the_list(text.lower())):
+            if len(parts) < 2 or parts[0].lower() not in TOP_FOLDERS:
+                raise StudioError(f"{name!r} must start with one of these folders: {', '.join(TOP_FOLDERS)}")
+            if not text.lower().endswith(TEXT_FILES + OTHER_FILES):
+                raise StudioError(f"{name!r}: " + ("the game knows no such files in this folder" if more else f"only these kinds of files belong in an add-on: {', '.join(TEXT_FILES + OTHER_FILES)}"))
+        if text != text.lower() or not re.fullmatch(r"[a-z0-9_\-./]+", text) and not (more and text.isprintable()) or any(p.strip(".") == "" for p in parts):
             raise StudioError(f"{name!r}: use small letters, numbers, _ and - only. Old servers cannot find other names.")
-        if not text.endswith(TEXT_FILES + OTHER_FILES):
-            raise StudioError(f"{name!r}: only these kinds of files belong in an add-on: {', '.join(TEXT_FILES + OTHER_FILES)}")
         if parts[-1] in WRITTEN_BY_PROGRAM and self.item_of(text):
             raise StudioError(f"{parts[-1]} is written by this program. Change the settings or parts instead, or use shared.lua, init.lua or cl_init.lua.")
         full = real_path(self.source, text)
@@ -235,11 +303,7 @@ class Project:
 
     def write_file(self, name, data):
         text, full = self.path(name)
-        copy = None
-        if full.is_file():
-            copy = f"{len(self._backups)}.old"
-            write(self._entry / copy, full.read_bytes())
-        self._backups.append({"path": text, "copy": copy})
+        self._backups.append({"path": text, "copy": self._keep(full) if full.is_file() else None})
         write(full, data)
         return text
 
@@ -247,20 +311,33 @@ class Project:
         text, full = self.path(name)
         if not full.is_file():
             raise StudioError(f"there is no file {text}")
-        copy = f"{len(self._backups)}.old"
-        write(self._entry / copy, full.read_bytes())
-        self._backups.append({"path": text, "copy": copy})
+        self._backups.append({"path": text, "copy": self._keep(full)})
         full.unlink()
         return text
 
     def files(self):
-        out = []
-        for where, folders, found in os.walk(self.source):
-            folders[:] = [f for f in folders if not is_link(Path(where) / f)]
-            out += [(Path(where) / f).relative_to(self.source).as_posix() for f in found if not f.endswith(".tmp") and not is_link(Path(where) / f)]
-        for name in out:
-            fields.whole(name, f"the file name {name!r}")
+        """The names of all files. An imported add-on can have ten thousand, so nothing here is made for each of them that is not needed."""
+        out, folders = [], [""]
+        while folders:
+            start = folders.pop()
+            try:
+                found = list(os.scandir(f"{self.source}/{start}"))
+            except OSError:
+                continue
+            for e in found:
+                name = start + e.name
+                if is_link(e):
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    folders.append(f"{name}/")
+                elif not name.endswith(".tmp"):
+                    out.append(fields.whole(name, f"the file name {name!r}"))
         return sorted(out)
+
+    def changed(self):
+        """In an imported add-on: the files that somebody changed or added since then."""
+        start = self.data["imported"]["time"] if "imported" in self.data else math.inf
+        return [n for n in self.files() if os.stat(f"{self.source}/{n}").st_mtime > start]
 
     # ---- weapons, entities and parts
 
@@ -334,17 +411,26 @@ def check_class(data, text):
     return text
 
 
-def create(name, game, info, target=None):
-    folder = folder_name(name)
+def create(name, game, info, target=None, folder="", fill=None):
+    """fill(source folder) may put the first own files there and returns what project.json says about them. If it fails, nothing of the project stays behind."""
+    folder = folder or folder_name(name)
     if game not in fields.GAMES:
         raise StudioError(f"game must be one of: {', '.join(fields.GAMES)}. Not {game!r}")
     if folder in names() or (config.projects_folder() / folder).exists():
         raise StudioError(f"there is already a project folder {folder}. Choose another name.")
     path = config.projects_folder() / folder
-    (path / "source").mkdir(parents=True)
-    (path / "history").mkdir()
-    data = {"format": FORMAT, "revision": 1, "name": " ".join(name.split()), "game": game, "info": info, "items": []}
-    if target:
-        data["target"] = target
-    write(path / "project.json", (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode())
-    return Project(folder)
+    path.mkdir()
+    try:
+        (path / "source").mkdir()
+        (path / "history").mkdir()
+        data = {"format": FORMAT, "revision": 1, "name": " ".join(name.split()), "game": game, "info": info, "items": []}
+        if target:
+            data["target"] = target
+        if fill:
+            data["imported"] = {**fill(path / "source"), "time": time.time()}
+            time.sleep(0.02)  # the clock for files is not that exact, and changed() needs to see a change right after this
+        write(path / "project.json", (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode())  # last, because this file makes the folder a project
+        return Project(folder)
+    except BaseException:
+        shutil.rmtree(path, ignore_errors=True)
+        raise

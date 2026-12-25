@@ -14,7 +14,7 @@ from pathlib import Path
 
 from lupa import lua51
 
-from . import config
+from . import config, project
 from .fields import StudioError
 
 RULES = Path(__file__).resolve().parent / "antivirus" / "scanner.lua"
@@ -27,6 +27,7 @@ FILE_SECONDS, ALL_SECONDS = 10, 90  # somebody could write a file that takes for
 MOST_MEMORY = 1_000_000_000
 WIDTH = 400  # letters of a line that are shown at once
 NO_PROOF = "If nothing is found, that is no proof that an add-on is safe."
+HARMLESS_IN_13 = "It writes a file that is not a text file"  # GMod 13 writes only harmless kinds and only into its folder data, see https://wiki.facepunch.com/gmod/file.Write
 
 
 class _TooSlow(Exception):
@@ -57,23 +58,23 @@ def _folder(path):
     return folder
 
 
-def _names(folder):
+def names_in(folder):
     try:
         return {name.lower() for name in os.listdir(folder)}
     except OSError:
         return set()
 
 
-def _is_addon(folder):
-    names = _names(folder)
+def is_addon(folder):
+    names = names_in(folder)
     return bool(names & PARTS) or any(n.endswith(".lua") for n in names)
 
 
-def _addon(path):
+def addon_folder(path):
     folder = _folder(path)
-    if "gameinfo.txt" in _names(folder):
+    if "gameinfo.txt" in names_in(folder):
         raise StudioError("this is a whole game. Choose one add-on out of its folder addons.")
-    if not _is_addon(folder):
+    if not is_addon(folder):
         inside = len(addons(folder))
         raise StudioError("this does not look like an add-on: there is no folder lua, materials or models in it and no info.txt. "
                           + (f"But {inside} of the folders in it do. Choose one of them." if inside else "Choose the folder that has them in it."))
@@ -86,12 +87,12 @@ def addons(path):
     place = next((folder / n for n in ("addons", "mods") if (folder / n).is_dir()), folder)  # GMod 9 calls it mods
     found = []
     for entry in sorted(os.scandir(place), key=lambda e: e.name.lower()):
-        if entry.is_dir() and not config.is_link(entry.path) and _is_addon(entry.path):
+        if entry.is_dir() and not config.is_link(entry.path) and is_addon(entry.path):
             found.append({"name": shown(entry.name), "folder": entry.path})
     return found
 
 
-def _files(folder):
+def files_in(folder):
     """({name in the add-on: full path}, [names of links]). Links lead out of the add-on, so nobody follows them."""
     files, links, todo = {}, [], [""]
     while todo:
@@ -141,13 +142,14 @@ def _known():
 class _Scanner:
     """The rules in a Lua engine of their own, which has no way to files, programs or Python."""
 
-    def __init__(self, modules):
+    def __init__(self, modules, gmod13=False):
         self.lua = lua51.LuaRuntime(encoding=None, unpack_returned_tuples=True, register_eval=False, register_builtins=False, max_memory=MOST_MEMORY)
         self.lua.execute(b"for _, name in ipairs{ 'io', 'os', 'package', 'debug', 'python', 'require', 'module', 'dofile', 'loadfile', 'load', 'loadstring' } do "
                          b"_G[name] = nil end WARNING_SIGNS = {}")
         self.lua.execute(RULES.read_bytes())
         self.rules = self.lua.globals().WARNING_SIGNS
         self.rules.words[b"IsLuaModule"] = lambda name: _decode(name).lower() in modules  # or it counts as a program file
+        self.gmod13 = gmod13
         self.stop = time.monotonic() + ALL_SECONDS
         self.own = 0  # files of the antivirus itself, which look bad to themselves
 
@@ -172,7 +174,20 @@ class _Scanner:
     def _scan(self, name, text, words, pause):
         points, found, hidden = self.rules.ScanFile(name.encode("utf-8", "replace"), text, words, pause)
         signs = [{"points": f[b"points"], "line": f[b"line"], "reason": shown(_decode(f[b"reason"]))} for f in found.values()]
+        if self.gmod13:
+            harmless = [s for s in signs if s["reason"].startswith(HARMLESS_IN_13)]
+            points, signs = points - sum(s["points"] for s in harmless), [s for s in signs if s not in harmless]
         return points, signs, shown(_decode(hidden)).strip() if hidden else ""
+
+
+def _for_gmod13(folder, top):
+    """Is the add-on for today's game? One that also has the info.txt of the old games could go into those too."""
+    if folder.name == "source" and folder.parent.parent == config.projects_folder():
+        try:
+            return project.Project(folder.parent.name).data["game"] == "gmod13"
+        except StudioError:
+            return False
+    return "addon.json" in top and not top & {"info.txt", "modinfo.txt"}
 
 
 def _modules(folder):
@@ -180,7 +195,7 @@ def _modules(folder):
     places = [folder]
     if folder.parent.name.lower() in ("addons", "mods"):
         places += [folder.parent.parent, *(Path(a["folder"]) for a in addons(folder.parent))]
-    return {n[:-4] for place in places for n in _names(place / "lua/includes/modules") if n.endswith(".lua")}
+    return {n[:-4] for place in places for n in names_in(place / "lua/includes/modules") if n.endswith(".lua")}
 
 
 def _advice(points, complete):
@@ -191,13 +206,15 @@ def _advice(points, complete):
     return "Nothing special was found." if complete else "Nothing special was found, but not every file could be read."
 
 
-def check(path):
-    """Every file of an add-on with its warning signs, the worst first. The add-on has the points of its worst file."""
-    folder = _addon(path)
-    files, links = _files(folder)
-    top, small = _names(folder), {n.lower() for n in files}
+def check(path, modules=set):
+    """Every file of an add-on with its warning signs, the worst first. The add-on has the points of its worst file.
+    modules() gives the names of the Lua modules that an add-on for GMod 13 also finds, wherever it lies itself."""
+    folder = addon_folder(path)
+    files, links = files_in(folder)
+    top, small = names_in(folder), {n.lower() for n in files}
     gmod9 = "modinfo.txt" in top or any(n.startswith("lua/init/") for n in small)
-    scanner = _Scanner(_modules(folder))
+    gmod13 = _for_gmod13(folder, top)
+    scanner = _Scanner(_modules(folder) | (modules() if gmod13 else set()), gmod13)
     worst, found, minor, read = 0, [], 0, []
     left = [{"file": shown(n), "why": "a link to another place, or a folder that cannot be opened"} for n in sorted(links)]
     for name in sorted(files, key=lambda n: (_ending(n) != "lua", n.lower())):  # scripts first, in case the time runs out
@@ -226,8 +243,8 @@ def check(path):
     found.sort(key=lambda f: -f["points"])
 
     notes = [NO_PROOF]
-    if "addon.json" in top or not top & {"info.txt", "modinfo.txt"}:
-        notes.append("The rules are made for old add-ons, for GMod 9 to 12. They know the words of GMod 13 too, but were not tried on many add-ons for it.")
+    if gmod13 or not top & {"info.txt", "modinfo.txt"}:
+        notes.append("The rules were made for old add-ons, for GMod 9 to 12. They know the words of GMod 13 too, but there a sign has a harmless reason more often.")
     if scanner.own:
         notes.append(f"{scanner.own} files are unchanged parts of the antivirus that the rules come from. They got no points, because they only name the signs that they look for.")
     if any("antivirus" in n for n in small) and worst >= WORTH_A_LOOK:
@@ -240,8 +257,8 @@ def check(path):
 
 def lines(path, file, line=1, around=8, letter=1):
     """Some lines of a script or text in an add-on, each with its number, counted as the rules count them."""
-    folder = _addon(path)
-    names = {shown(n): full for n, full in _files(folder)[0].items()}
+    folder = addon_folder(path)
+    names = {shown(n): full for n, full in files_in(folder)[0].items()}
     file = file.replace("\\", "/")
     if file not in names:
         raise StudioError("the add-on has no file with this name. Take the name from find_warning_signs.")
@@ -274,7 +291,7 @@ def _handed_over():
 def hand_over(path):
     """The person pressed the button: from now on an AI agent finds this add-on without being told its folder.
     The name of the folder comes from a stranger, so it must not get into the sentence that the person gives to the agent."""
-    config.write(_handed_over(), json.dumps({"folder": str(_addon(path))}).encode("utf-8"))
+    config.write(_handed_over(), json.dumps({"folder": str(addon_folder(path))}).encode("utf-8"))
 
 
 def handed_over():

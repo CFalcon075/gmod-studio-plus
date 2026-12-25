@@ -516,15 +516,55 @@ end
         do("write_file", project=p, path="lua/weapons/test_thing/init.lua", text='include( "shared.lua" )\n')
         self.assertTrue(any("Not sent to players" in x["text"] for x in do("check_addon", project=p)["problems"]))
 
-    def test_a_weapon_in_one_file(self):
+    def files(self, **texts):
+        """What does the check say about these files? The names stand without lua/ and .lua, with __ for /."""
         p = new_project("gmod13")
-        do("write_file", project=p, path="lua/weapons/one.lua", text="SWEP.PrintName = \"One\"\n")
-        do("write_file", project=p, path="lua/autorun/client/hud.lua", text="print( 1 )\n")
-        found = [(x["file"], x["text"]) for x in do("check_addon", project=p)["problems"] if x["file"]]
-        self.assertEqual([f for f, _ in found], ["lua/weapons/one.lua"])  # the game sends files in autorun/client by itself
-        self.assertIn("AddCSLuaFile()", found[0][1])
-        do("write_file", project=p, path="lua/weapons/one.lua", text="AddCSLuaFile()\nSWEP.PrintName = \"One\"\n")
-        self.assertEqual([x for x in do("check_addon", project=p)["problems"] if x["file"]], [])
+        for name, text in texts.items():
+            do("write_file", project=p, path=f"lua/{name.replace('__', '/')}.lua", text=text)
+        return [(x["level"], x["file"].removeprefix("lua/"), x["line"], x["text"]) for x in do("check_addon", project=p)["problems"] if x["file"] or "functions" in x["text"]]
+
+    def test_what_the_game_sends_by_itself(self):
+        weapon, thing = 'SWEP.PrintName = "One"\n', 'ENT.Type = "anim"\n'
+        self.assertEqual(self.files(autorun__client__hud="print( 1 )\n", weapons__one=weapon, weapons__two__shared=weapon, effects__puff="function EFFECT:Init() end\n",
+                                    weapons__three__init='AddCSLuaFile( "shared.lua" )\ninclude( "shared.lua" )\n', weapons__three__cl_init='include( "shared.lua" )\n', weapons__three__shared=weapon), [])
+        self.assertEqual([(f, t) for _, f, _, t in self.files(
+            entities__one=thing, entities__two__shared=thing, weapons__three__init='include( "shared.lua" )\n', weapons__three__shared=weapon,
+            weapons__four__shared=weapon, weapons__four__cl_init='include( "shared.lua" )\n')], [
+                ("entities/one.lua", "Not sent to players. Write AddCSLuaFile() at the start of this file."),
+                ("entities/two/shared.lua", "Not sent to players. Write AddCSLuaFile() at the start of this file."),
+                ("weapons/four/cl_init.lua", 'Not sent to players. Add AddCSLuaFile( "cl_init.lua" ) in shared.lua.'),  # the server never reads a cl_init.lua
+                ("weapons/three/shared.lua", 'Not sent to players. Add AddCSLuaFile( "shared.lua" ) in init.lua.')])
+        self.assertEqual(self.files(entities__one="AddCSLuaFile()\n" + thing, entities__two__shared="AddCSLuaFile()\n" + thing), [])
+
+    def test_things_that_only_the_server_knows(self):
+        self.assertEqual(self.files(entities__trigger__init='ENT.Type = "brush"\n', entities__spot='ENT.Base = "base_point"\n', entities__commands='concommand.Add( "x", print )\n'), [])
+        self.assertEqual([(level, f) for level, f, _, _ in self.files(entities__key__init='ENT.Type = "anim"\n', entities__half__cl_init='ENT.Type = "anim"\n', entities__modules__sh_turret="function ENT:Turn() end\n")],
+                         [("error", "entities/half/"), ("error", "entities/key/"), ("warning", "entities/modules/")])
+
+    def test_false_alarms_that_real_addons_showed(self):
+        for code in ('local smoke = self.emitter:Add( "effects/spark", Vector() )\nsmoke:SetColor( 255, 255, 255, 255 )', "self.particle:SetColor( 20, 255, 80, 255 )",
+                     "local t = { skin = ent:GetSkin(), color = ent:GetColor(), 5 }", "local t = { origin = pos, color = self:GetColor() }",
+                     'print( "one \\z\n\t( two \\z  \n\n  three" )', 'print( "C:\\\\z" )', 'SWEP.Spawnable = true\nSWEP.AdminSpawnable = true'):
+            self.assertEqual(self.problems(code), [], code)
+        for code, word, line in (("local ent = ents.Create( self.ClassName )\nent:SetColor( 0, 0, 0, 255 )", "one colour", 2), ("r, g, b, a = ent:GetColor()", "one colour", 1),
+                                 ('local box = panel:Add( "DLabel" )\nbox:SetColor( 1, 2, 3, 4 )', "one colour", 2), ('print( "one \\z\n\n\t two" )\nWorldSound( "x.wav", pos )', "sound.Play", 4),
+                                 ("SWEP.Spawnable = false\nSWEP.AdminSpawnable = true", "AdminOnly = true", 2)):
+            self.assertEqual([(word in p["text"], p["line"]) for p in self.problems(code)], [(True, line)], code)
+
+    def test_files_of_other_addons(self):
+        found = self.files(effects__puff='include( "their_puff.lua" )\n', weapons__one__shared='include( "sh_sounds.lua" )\ninclude( "their_base/sounds.lua" )\n')
+        self.assertEqual([(level, f, line, "Fine if" in t) for level, f, line, t in found], [("error", "weapons/one/shared.lua", 1, False), ("warning", "effects/puff.lua", 1, True), ("warning", "weapons/one/shared.lua", 2, True)])
+
+    def test_functions_that_nobody_knows(self):
+        code = "function SWEP:Think()\n\tself:DoSuond()\n\tself:Reach()\n\tself:Reach()\nend\n"
+        self.assertEqual([(line, t.split(": ")[0], t.split("spelling.")[1]) for _, _, line, t in self.files(weapons__one=code)], [(2, ":DoSuond()", ""), (3, ":Reach()", " It is used in 2 lines.")])
+        based = 'SWEP.Base = "their_base"\n' + code + "".join(f"function SWEP:F{n}() self:Theirs{n}() self:Theirs{n}( 1 ) end\n" for n in "abcdef")
+        found = self.files(weapons__one=based, weapons__two='SWEP.Base = "Their_Base"\n', weapons__three='SWEP.Base = "one"\n', weapons__four='SWEP.Base = "weapon_base"\n')
+        self.assertEqual([(level, f, line) for level, f, line, _ in found], [("warning", "", 0), ("warning", "weapons/one.lua", 1)])
+        self.assertIn("8 functions are neither in the GMod 13 function list nor in this add-on. They should come from the add-on that has their_base.", found[0][3])
+        self.assertIn("this list: :DoSuond(), :Theirsa(), ", found[0][3])
+        self.assertTrue(found[0][3].endswith(":Reach() 2x"), found[0][3])
+        self.assertIn('SWEP.Base = "their_base": neither in this add-on nor in the game. This add-on needs another one that has it. The same in 1 more place.', found[1][3])
 
     def test_help(self):
         found = do("find_function", name="ent:SetHoldType", game="gmod13")["found"][0]

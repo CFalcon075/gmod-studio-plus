@@ -35,7 +35,10 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--gold); mar
 input[type=range] { accent-color: var(--gold); padding: 0; border: 0; background: none; }
 input[type=color] { padding: 1px; width: 44px; height: 28px; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
-#installed { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header button { flex: none; white-space: nowrap; }
+.open, .file { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+#projects { width: 240px; }
+#installed { flex: 0 1 auto; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .switch { display: flex; }
 .switch button + button { margin-left: -1px; }
 
@@ -71,7 +74,17 @@ nav .add button { flex: 1; padding: 3px 0; white-space: nowrap; }
 #notes li { background: var(--deep); color: var(--gold); padding: 5px 9px; margin-top: 4px; width: fit-content; max-width: 100%; }
 #hint { position: absolute; right: 10px; top: 8px; margin: 0; max-width: 46%; text-align: right; color: #20301a; pointer-events: none; }
 #code { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--deep); padding: 8px; gap: 8px; }
-.code-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.code-bar { display: flex; gap: 8px; align-items: center; }
+.code-bar button, .code-bar span { flex: none; }
+.file { flex: 1; }
+#files { flex: 1 1 0; min-width: 0; max-width: 460px; }
+@media (max-width: 1200px) {
+  .code-bar { flex-wrap: wrap; }
+  .file { flex: 1 0 100%; }
+  #files { max-width: none; }
+}
+#line { color: var(--quiet); min-width: 70px; text-align: right; }
+#hits { flex: none; max-height: 35%; }
 #editor { flex: 1; resize: none; font: 14px/1.45 Consolas, "DejaVu Sans Mono", monospace; tab-size: 4; white-space: pre; background: #21261d; padding: 10px; }
 #welcome { flex: 1; background: var(--deep); padding: 40px; }
 #welcome h1 { font-size: 24px; font-weight: normal; color: var(--gold); margin: 0 0 8px; }
@@ -116,9 +129,16 @@ dialog .field { margin-left: 0; margin-right: 0; }
 .games .line { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .games .buttons { margin: 8px 0 0; }
 .problems b { display: block; font-weight: normal; color: var(--quiet); }
+.problems li > button { float: right; margin-left: 8px; padding: 1px 8px; font-size: 12px; }
 .found { list-style: none; padding: 2px; margin: 0; background: var(--field); max-height: 38vh; overflow: auto; }
+.found.steady { height: 38vh; margin-bottom: 12px; }
 .found button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; overflow-wrap: anywhere; }
 .found button:hover { background: var(--panel); }
+.found button[aria-current=true] { background: var(--pick); color: #fff; }
+.found button:disabled { color: #95a08a; background: none; }
+.found small { display: block; color: var(--quiet); font-size: 12px; }
+.found button[aria-current=true] small { color: #fff; }
+#hits small { white-space: pre; overflow: hidden; text-overflow: ellipsis; tab-size: 2; font-family: Consolas, "DejaVu Sans Mono", monospace; }
 .found p { margin: 0; padding: 6px 8px; }
 .verdict { font-size: 16px; }
 .signs { padding: 0; list-style: none; }
