@@ -1,3 +1,4 @@
 pywebview==6.2.1
 pywebview[qt]==6.2.1; sys_platform == "linux"
 mcp==2.4.1
+lupa==2.9

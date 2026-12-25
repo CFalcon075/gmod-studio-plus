@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import actions, config, mdl, scene
+from . import actions, config, mdl, scene, warning_signs
 from . import content as content_module
 from .fields import StudioError
 from .project import Project
@@ -83,7 +83,13 @@ def _agent_setup(q):
     return {"folder": str(config.PROGRAM), "json": _agent_settings(), "command": f'claude mcp add --scope user gmod-studio-plus "{python}" "{script}"'}
 
 
-DATA = {"mesh": _mesh, "scene": _scene, "revision": _revision, "open_folder": _open_folder, "agent_setup": _agent_setup,
+def _let_ai_explain(q):
+    """Only for the button in the window, so that an agent cannot press it itself."""
+    warning_signs.hand_over(q["folder"])
+    return {}
+
+
+DATA = {"let_ai_explain": _let_ai_explain, "mesh": _mesh, "scene": _scene, "revision": _revision, "open_folder": _open_folder, "agent_setup": _agent_setup,
         "material": lambda q: _content(q["project"]).material(q["name"])}
 
 

@@ -572,6 +572,83 @@ async function inGame(action, place) {
     r.note ? el('p', {}, r.note) : null, r.left_alone.length ? el('div', { className: 'copy' }, r.left_alone.join('\n')) : null, el('p', {}, r.next), el('div', { className: 'copy' }, r.folder)].filter(Boolean), '', { cancel: 'Close' });
 }
 
+// ---- add-ons of other people. Their names, lines and hidden texts come from strangers, so they are only ever shown as text and never as a link.
+
+async function checkAddon() {
+  const list = el('ul', { className: 'found' }, el('p', {}, 'Looking for your games')), game = el('select', {}), path = el('input', { placeholder: 'C:\\Downloads\\some_addon', 'aria-label': 'Folder of the add-on' });
+  const waiting = el('p', {}), place = el('small', {}), where = el('div', { className: 'field' }, el('label', {}, 'In the game', game), place);
+  where.hidden = true;
+  const say = (text, problem = false) => { waiting.textContent = text; waiting.className = problem ? 'problem' : ''; };
+  const check = async folder => {
+    if (!folder.trim()) return say('Give the folder of the add-on first.', true);
+    say('Reading the add-on');
+    try {
+      const found = await call('find_warning_signs', { folder });
+      if (waiting.isConnected && $('dialog').open) next(() => showSigns(found))();    // closed in the meantime: nobody wants to know any more
+    } catch (e) { say(e.message, true); }    // a toast would be behind the dialog
+  };
+  const show = guard(async () => {
+    place.textContent = game.value;
+    say('');
+    const all = await call('list_addons', { folder: game.value });
+    list.replaceChildren(...(all.length ? all.map(a => el('li', {}, el('button', { type: 'button', onclick: () => check(a.folder) }, a.name))) : [el('p', {}, 'There are no add-ons in this game.')]));
+  });
+  game.onchange = show;
+  path.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); check(path.value); } };
+  const choose = window.pywebview?.api?.choose_folder && el('button', { type: 'button', onclick: async () => { const f = await window.pywebview.api.choose_folder(); if (f) { path.value = f; check(f); } } }, 'Choose');
+  ask('Check an add-on', [
+    el('p', {}, 'Is an add-on from somebody else harmless? The program reads its files and looks for what harmful add-ons do, such as backdoors and hidden code. It never runs them.'),
+    where, list, field('Another folder', el('div', { className: 'line' }, path, choose || null, el('button', { type: 'button', onclick: () => check(path.value) }, 'Check')), 'The folder of one add-on. Unpack a ZIP file first, unpacking does not start anything.'), waiting],
+  '', { cancel: 'Close', type: false });
+  const mine = (await call('list_games')).filter(g => !g.missing);
+  where.hidden = !mine.length;
+  game.replaceChildren(...mine.map(g => el('option', { value: g.folder, title: g.folder }, g.version)));
+  if (mine.length) await show(); else list.replaceChildren(el('p', {}, 'No Garry\'s Mod was found by itself. Give the folder of the add-on below.'));
+}
+
+const next = job => guard(async () => { $('dialog').close(); await job(); });    // from one dialog to the next
+const points = n => `${n} point${n === 1 ? '' : 's'}`;
+
+function showSigns(r) {
+  const sign = (file, s) => {
+    const lines = el('pre', { className: 'lines', hidden: true });
+    const button = el('button', { type: 'button', onclick: guard(async () => {
+      if (!lines.childNodes.length) {
+        const text = await call('read_addon_lines', { folder: r.folder, file, line: s.line, around: 4 });
+        lines.append(...text.split('\n').map(t => el('div', { className: parseInt(t, 10) === s.line ? 'here' : '' }, t)));
+      }
+      lines.hidden = !lines.hidden;
+      button.textContent = lines.hidden ? 'Show' : 'Hide';
+    }) }, 'Show');
+    const isText = /\.(lua|txt|vmt|cfg|dat|ini|properties|res|vdf)$/i.test(file);
+    return el('li', {}, `${isText ? `Line ${s.line}: ` : ''}${s.reason} (${points(s.points)})`, isText ? button : null, lines);
+  };
+  const entry = f => el('li', { className: f.points >= 8 ? 'error' : 'warning' }, el('b', {}, `${f.file}, ${points(f.points)}`), el('ul', { className: 'signs' }, f.signs.filter(s => s.points > 0).map(s => sign(f.file, s))),
+    f.hidden_text ? el('div', {}, `Its hidden text says: "${f.hidden_text}"`) : null);
+  return ask(`Warning signs in ${r.name}`, [
+    el('p', { className: `verdict ${r.points >= 8 ? 'problem' : ''}` }, r.advice, r.points >= 4 ? ` The worst file has ${points(r.points)}.` : ''),
+    r.points >= 4 ? el('p', {}, 'From 4 points on a file is worth a look, from 8 on the advice is to take the add-on out. A sign can have a harmless reason: a radio needs its website, and an admin tool may throw players out.') : null,
+    r.points >= 8 ? el('p', {}, 'To take it out, close the game and delete this folder, or move it out of the game:') : null, r.points >= 8 ? el('div', { className: 'copy' }, r.folder) : null,
+    r.files.length ? el('ul', { className: 'problems' }, r.files.map(entry)) : null,
+    r.more_files ? el('p', {}, `And ${r.more_files} more files with signs.`) : null,
+    r.not_read.length ? [el('h3', {}, 'Not checked'), el('ul', { className: 'problems' }, r.not_read.map(x => el('li', {}, `${x.file}: ${x.why}`))), r.not_read_in_all > r.not_read.length ? el('p', {}, `And ${r.not_read_in_all - r.not_read.length} more.`) : null] : null,
+    el('p', {}, `${r.files_read} of ${r.files_in_all} files were read: the scripts and texts. Of models, pictures and sounds only the names count.`),
+    r.notes.map(n => el('p', {}, n))].flat(2), '',
+  { cancel: 'Close', type: false, extra: [el('button', { onclick: next(checkAddon) }, 'Check another'), el('button', { className: 'main', onclick: next(() => letAiExplain(r)) }, 'Let the AI explain it')] });
+}
+
+// The agent asks this program for the add-on, so nothing leaves the computer before the person speaks to the agent.
+async function letAiExplain(r) {
+  await api('let_ai_explain', { folder: r.folder });
+  const text = 'Please explain the add-on that I checked in GMod Studio Plus. What does it do, what do the warning signs mean, and what should I do?';
+  const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+  await ask('Let the AI explain it', [
+    el('p', {}, copied ? 'This sentence is copied. Paste it into the chat with your AI agent, or say it in your own words:' : 'Say this to your AI agent, or something like it:'), el('div', { className: 'copy' }, text),
+    el('p', {}, 'The agent then reads the warning signs and the lines around them with this program. So parts of the add-on go to the company that runs your AI. Nothing is sent before you ask it.'),
+    el('p', {}, 'The points come from fixed rules and not from the AI. What the AI says is an opinion and can be wrong.')], '',
+  { cancel: 'Close', extra: [el('button', { onclick: next(agentHelp) }, 'Connect an AI agent'), el('button', { onclick: next(() => showSigns(r)) }, 'Back to the signs')] });
+}
+
 async function helpPages() {
   const project = state.project?.project, pages = await call('list_help', project ? { project } : {}), list = el('nav', {}), page = el('div', { className: 'page', tabIndex: 0 });
   const search = el('input', { type: 'search', placeholder: 'Search, or a function name' });
@@ -633,6 +710,7 @@ $('projects').onchange = guard(async e => {
 });
 $('new-project').onclick = guard(newProject);
 $('undo').onclick = guard(async () => { if (!leaveCode()) return; const r = await call('undo', { project: state.project.project }); view.forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
+$('check').onclick = guard(checkAddon);
 $('help').onclick = guard(helpPages);
 $('make').onclick = guard(makeAddon);
 $('installed').onclick = guard(chooseGame);

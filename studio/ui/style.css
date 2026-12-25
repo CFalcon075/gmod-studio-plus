@@ -116,6 +116,16 @@ dialog .field { margin-left: 0; margin-right: 0; }
 .games .line { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .games .buttons { margin: 8px 0 0; }
 .problems b { display: block; font-weight: normal; color: var(--quiet); }
+.found { list-style: none; padding: 2px; margin: 0; background: var(--field); max-height: 38vh; overflow: auto; }
+.found button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; overflow-wrap: anywhere; }
+.found button:hover { background: var(--panel); }
+.found p { margin: 0; padding: 6px 8px; }
+.verdict { font-size: 16px; }
+.signs { padding: 0; list-style: none; }
+.problems .signs li { background: none; border: 0; padding: 4px 0; margin: 0; }
+.signs button { margin-left: 8px; padding: 1px 8px; font-size: 12px; }
+.lines { background: var(--deep); padding: 8px 10px; margin: 6px 0; overflow: auto; white-space: pre; tab-size: 4; font: 13px Consolas, "DejaVu Sans Mono", monospace; user-select: text; }
+.lines .here { color: var(--gold); }
 .picker { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
 .picker > div { min-height: 0; display: flex; flex-direction: column; }
 .picker .results { flex: 1; overflow: auto; padding: 2px; background: var(--field); }

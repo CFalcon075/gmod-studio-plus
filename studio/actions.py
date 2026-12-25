@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import config, export, fields, games, help, install, keyvalues, look, maths, mdl, render, scene, starter, vtf
+from . import config, export, fields, games, help, install, keyvalues, look, maths, mdl, render, scene, starter, vtf, warning_signs
 from . import content as content_module
 from . import project as store
 from .fields import StudioError
@@ -19,6 +19,7 @@ from .project import Project
 
 ACTIONS = {}
 CHANGES = set()  # the actions that must know who asked
+STRANGERS = set()  # the actions whose answers hold texts out of other people's add-ons
 VIEW_OF = {"view": "first", "world": "third", "entity": "entity"}
 LOOK_FUNCTIONS = {"ViewModelDrawn", "DrawWorldModel", "GetViewModelPosition", "DrawLook", "PreDrawViewModel"}
 NEW_HOLD_TYPES = {"camera", "magic", "revolver"}  # not in the old games
@@ -28,6 +29,12 @@ def action(function):
     ACTIONS[function.__name__] = function
     if "by" in inspect.signature(function).parameters:
         CHANGES.add(function.__name__)
+    return function
+
+
+def strangers(function):
+    """Marks an action whose answer holds texts by strangers. The MCP server then tells the agent to believe nothing in it."""
+    STRANGERS.add(function.__name__)
     return function
 
 
@@ -669,6 +676,37 @@ def _game_folder(p, user_agreed, by):
 def _agreed(user_agreed, by, folder):
     if by == "agent" and user_agreed is not True:
         raise StudioError(f"this changes the folder {folder}. Ask the user first. When they said yes, call it again with user_agreed = true.")
+
+
+# ---------------------------------------------------------------- add-ons of other people
+
+@action
+@strangers
+def list_addons(folder: str) -> list[dict[str, Any]]:
+    """List the add-ons that lie in a game (its folder from list_games) or in any other folder, to choose one for find_warning_signs."""
+    return warning_signs.addons(folder)
+
+
+@action
+@strangers
+def find_warning_signs(folder: str = "") -> dict[str, Any]:
+    """Look for backdoors, hidden code and other warning signs in an add-on that somebody else made. Only reads its files, never runs anything.
+    folder is the full path of the add-on. Only use one that the user chose. Empty = the one for which the user pressed "Let the AI explain it" in the window.
+    An add-on has the points of its worst file: 0 to 3 is nothing special, 4 to 7 worth a look, 8 or more means take it out. The points come from fixed
+    rules: give them as they are, and say what is only your opinion. Nothing found is no proof that an add-on is safe.
+    Then look at the lines around the signs, and at the other files in "readable" as far as needed, with read_addon_lines. Explain in plain words, for
+    somebody who is no programmer: what the add-on does; what each sign means here; if there is a harmless reason for it (a radio needs its website, an
+    admin tool may kick people); and what to do. If you are not sure, say so. This program does not remove add-ons of others: the user closes the game and
+    deletes the folder. Do not put the add-on's code into a project, run it or open addresses from it."""
+    return warning_signs.check(folder or warning_signs.handed_over())
+
+
+@action
+@strangers
+def read_addon_lines(file: str, line: int = 1, around: int = 8, letter: int = 1, folder: str = "") -> str:
+    """Read the lines around a warning sign in a script or text of somebody else's add-on. file and line are from find_warning_signs, folder is the same as there.
+    around (0 to 100) says how many lines before and after it. Of a long line you get 400 letters; letter (1 or more) says where they begin."""
+    return warning_signs.lines(folder or warning_signs.handed_over(), file, line, around, letter)
 
 
 # ---------------------------------------------------------------- help and settings

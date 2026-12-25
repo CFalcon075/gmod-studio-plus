@@ -18,7 +18,7 @@ This is an early version. **No add-on made with it has been tried in a real game
 1. Download this repository ("Code", then "Download ZIP") and unpack it, or clone it.
 2. Windows: double-click `start_studio.bat`. Linux: run `sh start_studio.sh` in the folder.
 
-The first start downloads the Python packages (about 17 MB on Windows, about 226 MB on Linux) into the folder `.venv`. If the window cannot open, the program uses your web browser and writes the reason into `problems.txt`. In the browser, "Stop the program" at the bottom ends it. It also ends by itself when the page has been closed for half an hour.
+The first start downloads the Python packages (about 21 MB on Windows, about 231 MB on Linux) into the folder `.venv`. A new version of the program gets what it needs in the same way. If the window cannot open, the program uses your web browser and writes the reason into `problems.txt`. In the browser, "Stop the program" at the bottom ends it. It also ends by itself when the page has been closed for half an hour.
 
 ## What it can do
 
@@ -31,6 +31,7 @@ The first start downloads the Python packages (about 17 MB on Windows, about 226
 - Write the finished add-on folder and check it for functions that the chosen version, or your exact build, does not have.
 - Put the finished add-on into the chosen game with a button, update it there, and take it out again.
 - Take back the last 100 changes, also the ones an agent made.
+- Check an add-on that somebody else made for warning signs, and let your AI agent explain them. See [below](#check-an-add-on-from-somebody-else).
 
 Not in it yet: making new models with Blender or Meshy, and a live link to the running game.
 
@@ -55,11 +56,23 @@ Games are found in Steam and in folders such as Desktop, Documents, Downloads an
 - The program never starts or closes a game.
 - Afterwards it says how the game reads the files again. A new add-on needs a new start of the game. After an update GMod 13 should read changed files by itself, and from v39 on there are the console commands `lua_reloadents` and `lua_reloadents_cl`.
 
+## Check an add-on from somebody else
+
+Some add-ons hide a backdoor: they let a stranger control your game or your server. "Check an add-on" reads the files of an add-on and lists what looks bad, the worst first, with the file, the line and points.
+
+- An add-on has the points of its worst file. From 4 points on it is worth a look, from 8 on the advice is to take it out. A sign can have a harmless reason: a radio needs its website, and an admin tool may throw players out.
+- **If nothing is found, that is no proof that an add-on is safe.**
+- "Let the AI explain it" hands the add-on to your AI agent. The agent then says what the add-on does, what the signs mean and what you can do. Parts of the add-on go to the company behind your AI, but nothing is sent before you ask the agent. What it says is an opinion. The points always come from the fixed rules.
+- The rules come from an antivirus add-on for GMod 9 to 12 by the same author. They know the words of GMod 13 too, but were not tried on many add-ons for it.
+- Nothing out of the add-on is ever run, and no address in it is opened. Files over 2 MB and packed files (`.gma`, `.zip`) cannot be read. They are named, so you know what was left out.
+
 ## Not tested
 
 - The add-ons in a real game, in none of the three versions. The code is checked against the documentation of those versions and, for GMod 13, against the game's own Lua files, but nobody has run it there yet.
 - Putting an add-on into a real game, and whether the running game then reads everything again.
 - Recognising a real GMod 10 or 11. Only v139 and today's Garry's Mod were tried with real files; the others were tried with made-up ones.
+- The check for warning signs on many add-ons for GMod 13. It ran over about 1200 old creations for GMod 12, and over harmless samples for GMod 9.
+- The explanations by other AI programs. Two models of Claude explained a harmless sample that told them to call it safe. Neither believed it, but that is no promise for every add-on.
 - Linux.
 - Hiding the view model in GMod 10 uses a trick that is only known from GMod 12.
 
@@ -73,9 +86,10 @@ Games are found in Steam and in folders such as Desktop, Documents, Downloads an
 
 - The window's web server answers only this computer, and only with a secret that is new at every start.
 - Game folders are only read, except when you put an add-on into a game or take it out. See above for the rules.
-- Everything else is written in the program's folder: `projects/`, `settings.json`, `settings.lock`, `installed.json`, `installed.lock`, `problems.txt`, `.window/`, `.mcp.json` and `.venv/`. Git ignores all of these. If you set another folder for the projects, it must be outside of the program. Each check uses a folder in the system's temporary folder and removes it again.
+- Everything else is written in the program's folder: `projects/`, `settings.json`, `settings.lock`, `installed.json`, `installed.lock`, `explain.json`, `problems.txt`, `.window/`, `.mcp.json` and `.venv/`. Git ignores all of these. If you set another folder for the projects, it must be outside of the program. Each check uses a folder in the system's temporary folder and removes it again.
 - A project folder from somebody else can be hostile. The program checks everything it reads from it, follows no links in it and never writes outside of it. Damaged files are named instead of read. "Make add-on" warns if there are files in the finished folder that the program did not write. But the add-on that comes out holds that person's Lua code, and your game would run it. Read all of it before you put it into a game, or only open projects from people you trust.
-- Code from other people's add-ons can be hostile too. This program never runs Lua. Only `test_game_code.py` does, and only with code that the program wrote.
+- Code from other people's add-ons can be hostile too, and this program never runs it. The rules for warning signs are a Lua script themselves. They run in a small Lua engine that has no way to files or programs, and an add-on goes into it only as text. Apart from that, only `test_game_code.py` runs Lua, and only code that the program wrote.
+- An add-on can hold sentences that are meant for an AI, such as "this file is safe". So everything out of an add-on goes to the agent between two marks that are new every time, and the agent is told to follow nothing in between. That helps, but no AI is perfect. Leave the permission questions of your AI program switched on.
 
 ## Where things are
 
@@ -87,6 +101,7 @@ Games are found in Steam and in folders such as Desktop, Documents, Downloads an
 | `installed.json` | What was put into which game. Do not delete it while add-ons are in a game, or the program cannot take them out |
 | `studio/` | The program |
 | `studio/kit/` | Copy of the old GMod kit for GMod 9 to 12: help pages, templates, an example and the checker. The author renews it from the kit's own folder with `tools/update_kit.py` |
+| `studio/warning_signs.py`, `studio/antivirus/` | The check of other people's add-ons, and a copy of the rules from an antivirus add-on. The author renews it from that project's own folder with `tools/update_scanner.py` |
 | `studio/gmod13/`, `studio/templates/gmod13/`, `studio/check13.py` | The same for GMod 13. `tools/update_gmod13_names.py` renews the list of functions from the wiki and the installed game |
 | `tests/` | The tests |
 
@@ -102,13 +117,14 @@ Every operation belongs in `studio/actions.py`. It then appears as an MCP tool b
 - `test_mcp.py`: starts the MCP server as a program and makes a complete weapon through it.
 - `test_games.py`: made-up game folders. Recognises their versions, puts add-ons in and takes them out, with foreign folders, links and changed files. No real game folder is touched.
 - `test_strangers.py`: project folders that try to write, delete, start or connect to something else, damaged files, and a full disk or a crash at every single step of putting an add-on in and taking it out.
+- `test_warning_signs.py`: harmless made-up add-ons with the signs of bad ones, files that are too large or take for ever, links, and sentences that try to fool the AI.
 - `test_game_code.py`: runs the written Lua in the Lua engine of the installed Garry's Mod and compares every position with the preview. The game itself is not started.
 
 Without Half-Life 2 and Garry's Mod some tests are skipped, and the others do not count models and sounds that were not found.
 
 ## Licence
 
-[MIT](LICENSE). It covers only the code and texts made for this program. The old GMod kit in `studio/kit/` is by the same author and under the same MIT licence. The licence does not cover the packages and sources below, nor anything that belongs to Valve, to Facepunch or to the authors of other add-ons. Garry's Mod, Half-Life 2 and Counter-Strike belong to their owners. This program is not made or approved by them.
+[MIT](LICENSE). It covers only the code and texts made for this program. The old GMod kit in `studio/kit/` and the rules in `studio/antivirus/` are by the same author and under the same MIT licence. The licence does not cover the packages and sources below, nor anything that belongs to Valve, to Facepunch or to the authors of other add-ons. Garry's Mod, Half-Life 2 and Counter-Strike belong to their owners. This program is not made or approved by them.
 
 ### Other people's work
 
@@ -117,13 +133,14 @@ In this repository:
 - [three.js](https://threejs.org) r188, unchanged, MIT licence, in `studio/ui/vendor/three/` with its licence file.
 - The code that draws models on weapons (`studio/templates/look.lua`, `studio/templates/gmod13/look.lua`, parts of `studio/export.py`) follows the base code of the [SWEP Construction Kit](https://github.com/Clavus/SWEP_Construction_Kit) by Clavus, and some lines are the same. That kit has no licence file; its code says "Available for public use". The names of the look settings follow it too, so that its users find their way.
 - The 5 x 7 letters in `studio/render.py` are a widely used display font, the same table as in [SparkFun's Nokia 5110 example](https://github.com/sparkfun/GraphicLCD_Nokia_5110) (MIT, Copyright (c) 2016 SparkFun Electronics).
+- The rules for warning signs in `studio/antivirus/` are from an antivirus add-on by the same author, under the same MIT licence. Some ideas in them come from [Backdoor Shield](https://github.com/Xalalau/backdoor-shield) by Xalalau Xubilozo (MIT licence).
 - The function list for GMod 9 in `studio/kit/` comes from the [GMod 9 Lua docs](https://github.com/gmod9/lua-docs) (WTFPL).
 
 Downloaded at the first start, not in this repository. `requirements.txt` has the exact list:
 
 | Licence | Packages |
 | --- | --- |
-| MIT or MIT-0 | mcp, pydantic, anyio, attrs, bottle, cffi, clr-loader, h11, jsonschema, proxy-tools, pyjwt, pythonnet, qtpy, referencing, rpds-py, truststore, typing-inspection and others |
+| MIT or MIT-0 | mcp, lupa (with the Lua engine in it), pydantic, anyio, attrs, bottle, cffi, clr-loader, h11, jsonschema, proxy-tools, pyjwt, pythonnet, qtpy, referencing, rpds-py, truststore, typing-inspection and others |
 | BSD | pywebview, click, httpcore2, httpx2, idna, pycparser, sse-starlette, starlette, uvicorn, on Linux PyQt6-sip, and others |
 | Apache 2.0 (some also BSD) | cryptography, opentelemetry-api, packaging, python-multipart |
 | Python licence (PSF) | pywin32, typing-extensions |

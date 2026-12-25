@@ -1,6 +1,7 @@
 # Your own work and settings. They stay on your computer.
 /projects/
 /settings.json
+/explain.json
 /installed.json
 /installed.lock
 /settings.lock

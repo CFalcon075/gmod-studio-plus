@@ -1,0 +1,4 @@
+scanner.lua is a copy of the rules for warning signs from an antivirus add-on for GMod 9 to 12. Only the names in it are changed.
+The add-on is by the same author as this program and under the same MIT licence, see LICENSE and README.md of the program.
+Do not edit the copy; tools/update_scanner.py replaces it.
+known.txt has the fingerprints (SHA-256) of the copy and of the antivirus's own scripts. They name the signs that they look for, so they would look bad to themselves.
