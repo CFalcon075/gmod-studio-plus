@@ -40,7 +40,7 @@ LONGEST_NAME = 250
 LARGEST_TEXT = 2_000_000  # bytes of a text file that can be shown and changed
 WESTERN = "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in range(256))  # what a letter was in most files from before UTF-8
 WRITTEN_BY_PROGRAM = ("settings.lua", "look.lua")
-WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"{n}{i}" for n in ("com", "lpt") for i in range(1, 10))}
+WINDOWS_DEVICES = {"con", "prn", "aux", "nul", "conin$", "conout$", *(f"{n}{i}" for n in ("com", "lpt") for i in "123456789\u00b9\u00b2\u00b3")}  # the same as in Python's ntpath.isreserved()
 RESERVED = {"weapon_base", "gmod_tool", "gmod_camera", "base_gmodentity", "base_entity", "base_anim", "weapon_pistol", "weapon_357", "weapon_smg1",
             "weapon_ar2", "weapon_fists", "weapon_medkit", "weapon_flechettegun", "weapon_shotgun", "weapon_crowbar", "weapon_rpg", "weapon_frag", "weapon_crossbow", "weapon_physcannon", "weapon_physgun"}
 
@@ -59,7 +59,7 @@ def check_name(name):
         name.encode("utf-8")
     except UnicodeError:
         raise StudioError(f"{name!r} has a broken character in it") from None
-    if (not name or "\\" in name or any(p in ("", ".", "..") or re.search(r'[<>:"|?*\x00-\x1f]|~\d', p) or p != p.rstrip(" .") or p.split(".")[0].lower() in WINDOWS_DEVICES
+    if (not name or "\\" in name or any(p in ("", ".", "..") or re.search(r'[<>:"|?*\x00-\x1f]|~\d', p) or p != p.rstrip(" .") or p.split(".")[0].rstrip(" ").lower() in WINDOWS_DEVICES
                                          for p in parts)):
         raise StudioError(f"{name!r} is not a file name that may go into an add-on")
     return parts
@@ -98,7 +98,8 @@ def read_text(file):
 
 
 def encode(text, old=b""):
-    """The other way round. Line ends and the way of writing letters stay as they are in the old file, so that only the change itself is different."""
+    """The other way round. Line ends and the way of writing letters stay as they are in the old file, so that only the change itself is different.
+    A file with two kinds of line ends gets one kind; to the game that is all the same."""
     text = text.replace("\r\n", "\n")
     if b"\r\n" in old:
         text = text.replace("\n", "\r\n")

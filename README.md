@@ -40,7 +40,7 @@ Not in it yet: making new models with Blender or Meshy, and a live link to the r
 
 In the window click "Connect an AI agent" at the bottom right. In short: open this folder in the Code tab of the Claude desktop app and say what you want. The start of the window writes the file `.mcp.json` for this. Any other program that speaks MCP can start `studio_mcp.py` with the Python in `.venv`.
 
-The agent has the same actions as the window, because both call the same functions in `studio/actions.py`. For example: "Import my add-on Blue Rifle from the Workshop. When I reload, the game says: (the red message). Find the mistake and repair it."
+The agent has the same actions as the window, because both call the same functions in `studio/actions.py`. If it changes a file while you type in it, your text stays, and the window asks before your text replaces the agent's. For example: "Import my add-on Blue Rifle from the Workshop. When I reload, the game says: (the red message). Find the mistake and repair it."
 
 ## Repair a finished add-on
 

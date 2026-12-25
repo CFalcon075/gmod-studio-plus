@@ -13,7 +13,7 @@ const PART_NAMES = { model: 'Model', sprite: 'Glow', text: 'Text' };
 const THINGS = { weapon: ['Weapons', 'weapons'], entity: ['Entities', 'entities'], tool: ['Tools', 'tools'] };    // in an imported add-on
 const TEXTS = /\.(lua|txt|vmt|properties|json|xml|csv|fgd)$/i;    // READABLE in studio/project.py
 
-const state = { project: null, item: '', row: 'settings', view: 'first', tab: 'first', fields: {}, bones: {}, file: '', dirty: false };
+const state = { project: null, item: '', row: 'settings', view: 'first', tab: 'first', fields: {}, bones: {}, file: '', dirty: false, saved: '' };    // saved: the open file as it was on the disk
 
 // ---------------------------------------------------------------- talking to the program
 
@@ -330,14 +330,17 @@ function leaveCode() {
 
 async function drawCode() {
   const p = state.project, all = p.files.filter(f => TEXTS.test(f)), box = $('editor');
-  if (!all.includes(state.file)) { state.file = all.find(f => f.includes(`/${state.item}/shared.lua`)) || p.things?.[0]?.files[0] || all[0] || ''; state.dirty = false; }
+  const gone = state.dirty && !all.includes(state.file);    // the agent deleted it. What somebody typed stays, and saving makes the file again
+  if (!gone && !all.includes(state.file)) state.file = all.find(f => f.includes(`/${state.item}/shared.lua`)) || p.things?.[0]?.files[0] || all[0] || '';
   // An imported add-on can have thousands of materials. The search finds those.
   const texts = all.length > 1000 ? all.filter(f => !/\.vmt$/i.test(f) || f === state.file) : all, rest = all.length - texts.length;
-  $('files').replaceChildren(...texts.map(f => el('option', { value: f, selected: f === state.file }, f)), ...(rest ? [el('option', { disabled: true }, `and ${rest} materials, use the search`)] : []));
+  $('files').replaceChildren(...(gone ? [el('option', { value: state.file, selected: true }, `${state.file} (deleted)`)] : []), ...texts.map(f => el('option', { value: f, selected: f === state.file }, f)), ...(rest ? [el('option', { disabled: true }, `and ${rest} materials, use the search`)] : []));
   box.disabled = $('save-file').disabled = !state.file;
   if (state.dirty) { $('code-state').textContent = 'Not saved yet'; return; }
   const file = state.file, place = `${p.project}/${file}`, text = file ? await call('read_file', { project: p.project, path: file }).catch(e => { box.disabled = $('save-file').disabled = true; return e.message; }) : '';
-  if (file !== state.file) return;    // another one was chosen in the meantime
+  if (file !== state.file || state.dirty && box.dataset.place === place) return;    // in the meantime another one was chosen, or somebody typed something in this one
+  state.dirty = false;
+  state.saved = text;
   const [top, left] = box.dataset.place === place ? [box.scrollTop, box.scrollLeft] : [0, 0];
   if (box.value !== text || box.dataset.place !== place) { box.value = text; box.setSelectionRange(0, 0); }
   [box.scrollTop, box.scrollLeft, box.dataset.place] = [top, left, place];
@@ -384,13 +387,19 @@ $('search').onkeydown = e => { if (e.key === 'Enter') search(); };
 
 $('editor').oninput = () => { state.dirty = true; $('code-state').textContent = 'Not saved yet'; };
 $('editor').onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); } };
-const saveCode = guard(async () => {
+let saving = Promise.resolve();    // one after the other
+const saveCode = () => saving = saving.then(guard(async () => {
   if (!state.file || !state.dirty) return;
-  await call('write_file', { project: state.project.project, path: state.file, text: $('editor').value });
-  state.dirty = false;
+  const place = { project: state.project.project, path: state.file }, text = $('editor').value, old = state.saved, now = await call('read_file', place).catch(() => old);
+  if (now !== old && !confirm('Somebody else has changed this file since you opened it, for example the AI agent. Save your text over it? "Undo" brings the other version back.')) return;
+  await call('write_file', { ...place, text });
+  if (state.project?.project === place.project && state.file === place.path) {    // somebody can type or choose another file while this one is being saved
+    state.saved = text;
+    state.dirty = $('editor').value !== text;
+  }
   await refresh();
-  toast(`Saved ${state.file}`);
-});
+  toast(`Saved ${place.path}`);
+}));
 $('save-file').onclick = saveCode;
 $('new-file').onclick = guard(async () => {
   const path = el('input', { value: 'lua/autorun/' + state.project.project + '.lua', required: true });
@@ -623,6 +632,7 @@ async function newProject() {
 
 async function makeAddon() {
   if (state.dirty) await saveCode();
+  if (state.dirty) return;    // it could not be saved, and the add-on would be made without the last changes
   toast('Making the add-on', false, 600);
   const r = await call('make_addon', { project: state.project.project }), target = state.project.target, old = state.project.imported;
   const there = target && !target.problem ? (await call('list_installed', { project: state.project.project })).find(i => i.there && i.game_folder.toLowerCase() === target.folder.toLowerCase()) : null;

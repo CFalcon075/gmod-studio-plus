@@ -4,6 +4,8 @@ A .gma is a list of files with their contents behind it, see https://github.com/
 the same, packed once more. Everything in an add-on was written by a stranger, so nothing in it is believed, not even the sizes.
 """
 
+import errno
+import io
 import json
 import lzma
 import os
@@ -30,6 +32,7 @@ PIECE = 1 << 20
 MOST_FILES, MOST_BYTES, LARGEST_LIST, MOST_MEMORY = 50_000, 4_000_000_000, 20_000_000, 300_000_000
 SPARE = 1_000_000_000  # bytes that stay free on the disk
 DAMAGED = "this packed add-on is damaged or not complete"
+NO_PLACE = {errno.EEXIST, errno.ENOENT, errno.ENOTDIR, errno.EINVAL, errno.ENAMETOOLONG}  # what the system says about a name that it cannot use
 DETAILS = ("addon.json", "addon.txt", "info.txt")  # name, author and so on; this program writes its own
 UNUSED = re.compile(r".+\.(?:sw|360|xbox)\.vtx")
 TYPE_OF = (("gamemodes/", "gamemode"), ("maps/", "map"), ("lua/weapons/gmod_tool/", "tool"), ("lua/weapons/", "weapon"), ("lua/entities/", "entity"),
@@ -73,6 +76,26 @@ class _Addon:
         self.tags = [t for t in tags if t in WORKSHOP_TAGS][:2]
 
 
+class _Unpacked(io.RawIOBase):
+    """What is in a file that is packed once more. lzma.LZMAFile would also read a second packed part behind the first one, with as much memory as that one asks for."""
+
+    def __init__(self, file):
+        self.file, self.engine = file, lzma.LZMADecompressor(lzma.FORMAT_ALONE, MOST_MEMORY)
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        data = b""
+        while not data and not self.engine.eof:
+            more = self.file.read(PIECE) if self.engine.needs_input else b""
+            if self.engine.needs_input and not more:
+                raise EOFError
+            data = self.engine.decompress(more, len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
 class Packed(_Addon):
     """A .gma. It is read from the front to the back, because one that is packed once more allows nothing else."""
 
@@ -80,10 +103,10 @@ class Packed(_Addon):
         self.file, self.at = open(path, "rb"), 0
         try:
             start = self.file.read(13).ljust(13, b"\0")
-            memory, self.size = struct.unpack_from("<Iq", start, 1)
+            self.size, = struct.unpack_from("<q", start, 5)
             self.file.seek(0)
-            if start[0] == 0x5D and memory <= MOST_MEMORY:
-                self.stream = lzma.LZMAFile(self.file, format=lzma.FORMAT_ALONE)
+            if start[0] == 0x5D:
+                self.stream = io.BufferedReader(_Unpacked(self.file), PIECE)
             else:
                 self.stream, self.size = self.file, os.fstat(self.file.fileno()).st_size
             self._read_head()
@@ -150,7 +173,11 @@ class Packed(_Addon):
             yield self._take(min(PIECE, file.size - start))
 
     def skip(self, file):
-        self._ask(self.stream.seek, file.size, os.SEEK_CUR)
+        if self.stream is self.file:
+            self.file.seek(file.size, os.SEEK_CUR)
+        else:
+            for _ in self.read(file):
+                pass
 
 
 class Folder(_Addon):
@@ -162,7 +189,7 @@ class Folder(_Addon):
         if "modinfo.txt" in top:
             raise StudioError("this is a mod for GMod 9, and this program makes add-ons only for GMod 10, 12 and 13")
         details = next((n for n in DETAILS if n in top and top[n].is_file() and not config.is_link(top[n]) and top[n].stat().st_size < PIECE), None)
-        text = decode(top[details].read_bytes()) if details else "{}"
+        text = decode(top[details].read_bytes()).lstrip("\ufeff") if details else "{}"  # old versions of Notepad put this mark in front
         if details == "info.txt":
             self.game = "gmod12"
         if details in ("addon.txt", "info.txt"):
@@ -225,7 +252,9 @@ def unpack(addon, folder):
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 out = open(target, "xb")
-            except (FileExistsError, FileNotFoundError, NotADirectoryError):
+            except OSError as e:
+                if e.errno not in NO_PLACE:
+                    raise
                 why = "there is something else with this name, or the system cannot store the name"
         if not out:
             if name not in DETAILS:
