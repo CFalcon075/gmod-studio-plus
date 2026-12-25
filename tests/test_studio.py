@@ -285,7 +285,7 @@ class WindowServer(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/api/stop", secret=False)[0], 403)
         self.assertFalse(self.server.stop.is_set())
         self.assertEqual(self.ask("POST", "/api/stop")[0], 200)
-        self.assertTrue(self.server.stop.is_set())
+        self.assertTrue(self.server.stop.wait(5))  # the answer comes first
         studio_window.wait(self.server, True)  # comes back at once
         self.server.stop.clear()
 
