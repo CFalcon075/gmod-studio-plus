@@ -17,9 +17,10 @@ const state = { project: null, item: '', row: 'settings', view: 'first', tab: 'f
 
 // ---------------------------------------------------------------- talking to the program
 
+let closing = false;    // then what is still sent must outlive the page
 async function request(path, options = {}) {
   let answer;
-  try { answer = await fetch(path, { ...options, headers: { 'X-Studio-Secret': secret } }); } catch { throw new Error('The program is not running any more. Close this window and start it again.'); }
+  try { answer = await fetch(path, { ...options, keepalive: closing, headers: { 'X-Studio-Secret': secret } }); } catch { throw new Error('The program is not running any more. Close this window and start it again.'); }
   if (answer.status === 403) throw new Error('This page belongs to an earlier start of the program. Close it and start the program again.');
   return answer;
 }
@@ -41,7 +42,7 @@ async function call(action, args = {}) {
 let toastTimer;
 function toast(text, problem = false, seconds = problem ? 7 : 3) {
   // The program and the agent say view_fov and pos, the window says View FOV and Move.
-  const label = word => Object.values(state.fields).find(f => f[word])?.[word].label?.replace(/ \(.*\)$/, '') || word;
+  const label = word => [state.fields[part()?.type || item()?.kind], ...Object.values(state.fields)].find(f => f?.[word])?.[word].label?.replace(/ \(.*\)$/, '') || word;
   $('toast').textContent = text.replace(/\b[a-z]+(_[a-z]+)+\b|^[a-z]+(?= must )/g, label);
   $('toast').className = 'shown' + (problem ? ' problem' : '');
   clearTimeout(toastTimer);
@@ -91,7 +92,12 @@ const item = () => state.project?.items.find(i => i.class === state.item);
 const where = () => WHERE[state.view];
 const part = () => item()?.parts[where()]?.find(p => 'part:' + p.name === state.row);
 const common = () => ({ project: state.project.project, item: state.item });
+const itemOf = to => state.project?.project === to.project ? state.project.items.find(i => i.class === to.item) : undefined;
+const settingsOf = to => (to.where ? itemOf(to)?.parts[to.where]?.find(p => p.name === to.name) : itemOf(to))?.settings;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isOpen = to => state.project?.project === to.project && state.item === to.item && (!to.where || where() === to.where && state.row === 'part:' + to.name);
+
+const forgetFiles = () => { view.forgetFiles(); state.bones = {}; };    // there can be another model in the same place now
 
 let opening = 0;
 async function openProject(name, itemName) {
@@ -109,7 +115,7 @@ async function openProject(name, itemName) {
   state.file = $('search').value = '';
   $('hits').hidden = true;
   searchTurn++;    // what is still being searched belongs to the other one
-  view.forgetFiles();
+  forgetFiles();
   await openItem(itemName || state.project?.items[0]?.class || '');
 }
 
@@ -147,7 +153,7 @@ async function reload() {
   await stored;
   const name = state.project?.project, turn = ++loads, project = name && await call('get_project', { project: name });
   if (!name || state.project?.project !== name) return false;
-  if (turn > loaded) { loaded = turn; upTo = sent; state.project = project; }
+  if (turn > loaded && sent === changes) { loaded = turn; upTo = sent; state.project = project; }    // after every change comes a newer one
   return true;
 }
 
@@ -327,13 +333,15 @@ async function drawStage(keep) {
   const turn = ++pictures;    // a slow one must not take the place of a newer one, and nobody wants to know what went wrong with it
   if (state.tab === 'code') return drawCode();
   if (!item()) return;
-  const wanted = `${state.project.project} ${state.item} ${state.view}`;
-  keep = keep && state.shown === wanted;
+  const wanted = { ...common(), where: where() }, shown = same(state.shown, wanted), key = shown ? selectedKey() : '';
+  if (!view.dragging && view.selected !== key) view.select(key);    // the arrows do not wait for the new picture, or somebody moves the wrong thing with them
+  keep = keep && shown;
+  const { drags } = view;
   let scene;
   try {
     scene = await (await api('scene', { ...common(), view: state.view })).json();
     if (turn !== pictures) return;
-    if (await view.show(scene, state.project.project, selectedKey(), keep)) state.shown = wanted;
+    if (await view.show(scene, state.project.project, selectedKey(), keep, drags)) state.shown = wanted;
   } catch (e) { if (turn === pictures) throw e; }
   if (turn !== pictures) return;
   const flat = view.flat ? ['This computer cannot show the 3D preview, so this is a still picture. Move things with the numbers on the right.'] : [];
@@ -347,7 +355,7 @@ function stillPicture() {
   let timer, turn = 0;
   addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => drawStage(true).catch(() => {}), 300); });
   return {
-    dragging: false, mode: '', setMode() {}, forgetFiles() {},
+    dragging: false, mode: '', setMode() {}, forgetFiles() {}, select() {}, rename() {},
     async show() {
       const { clientWidth: w, clientHeight: h } = $('stage'), side = (n, most) => Math.max(64, Math.min(most, Math.round(n)));
       const mine = ++turn, drawn = await call('preview', { ...common(), view: state.view, width: side(w, 1600), height: side(h, 1200) }), old = picture.src;
@@ -365,24 +373,34 @@ function makeView(...a) {
 
 export const view = makeView($('canvas'), api, {
   pick: guard(thing => openRow(thing.part ? 'part:' + thing.part : 'main')),
-  moving: (thing, { pos, angle }) => showNumbers(thing, pos, angle),
-  moved: (thing, result) => {
-    const to = thing.part ? thisPart() : common(), send = settings => { flush(); inTurn(() => (thing.part ? changePart : changeItem)(settings, to)); };
-    if (result.factor) {
-      const s = thing.part ? part()?.settings : item().settings;
-      if (!s) return;
-      if (thing.part) send({ size: Array.isArray(s.size) ? s.size.map((n, k) => tidy(n * result.factor[k])) : tidy(s.size * result.factor[0]) });
-      else if (thing.setting === 'world') send({ world_size: tidy(s.world_size * result.factor[0]) });
-      else if (thing.setting === 'entity') send({ size: tidy(s.size * result.factor[0]) });
-    } else if (thing.part) send(result);
-    else if (thing.setting === 'view' || thing.setting === 'world') send({ [thing.setting + '_pos']: result.pos, [thing.setting + '_angle']: result.angle });
+  moving: (thing, what) => { const to = whose(thing); if (isOpen(to)) showNumbers(thing, { ...settingsOf(to), ...dragged(thing, what) }); },
+  moved: (thing, what) => {
+    const to = whose(thing), settings = dragged(thing, what);
+    if (!Object.keys(settings).length) return guard(refresh)();    // it stands where it was, and a picture that came in the meantime was not shown
+    flush();
+    note(to, settings);
+    inTurn(() => (thing.part ? changePart : changeItem)(settings, to));
   },
 });
-const tidy = n => Math.max(0.001, Math.round(n * 1000) / 1000);
+// The part or the weapon that this thing in the picture is. Something else can be open by the time somebody lets go of it.
+function whose(thing) {
+  const { where, ...to } = state.shown, found = thing.part ? { ...to, where, name: thing.part } : to;
+  return same(found, formOf.to) ? formOf.to : found;    // this one also gets a new name that is still on its way
+}
 
-function showNumbers(thing, pos, angle) {
-  const names = thing.part ? ['pos', 'angle'] : [thing.setting + '_pos', thing.setting + '_angle'];
-  [pos, angle].forEach((values, n) => values.forEach((v, k) => { const box = $(`f-${names[n]}-${k}`); if (box) fill(box, Math.round(v * 100) / 100); }));
+const nameOf = (thing, what) => thing.part ? what : `${thing.setting}_${what}`;
+const tidy = n => Math.max(0.001, Math.round(n * 1000) / 1000);
+// The settings that a drag changes. What it leaves alone comes from the loaded add-on, because somebody can have typed a number since the picture was drawn.
+function dragged(thing, { pos, angle, factor }) {
+  const now = settingsOf(whose(thing)) || {}, old = what => now[nameOf(thing, what)], size = old('size'), out = {};
+  if (pos) out[nameOf(thing, 'pos')] = pos.map((n, k) => n ?? old('pos')?.[k]);
+  if (angle) out[nameOf(thing, 'angle')] = angle;
+  if (factor && size) out[nameOf(thing, 'size')] = Array.isArray(size) ? size.map((n, k) => tidy(n * factor[k])) : tidy(size * factor[0]);
+  return out;
+}
+
+function showNumbers(thing, settings) {
+  for (const name of [nameOf(thing, 'pos'), nameOf(thing, 'angle')]) settings[name]?.forEach((v, k) => { const box = $(`f-${name}-${k}`); if (box) fill(box, Math.round(v * 100) / 100); });
 }
 
 // ---- Lua files
@@ -391,7 +409,15 @@ function setDirty(yes) {
   if (yes !== state.dirty) window.pywebview?.api?.unsaved?.(yes);    // then the program's own window asks before it closes
   state.dirty = yes;
 }
-addEventListener('beforeunload', e => { if (state.dirty) e.preventDefault(); });    // and so does a web browser
+addEventListener('beforeunload', e => {
+  if (state.dirty) e.preventDefault();    // and so does a web browser
+  closing = true;
+  setTimeout(() => { closing = false; });    // they can still stay here
+  for (const go of waiting) go();
+  leaveHeld();
+  document.activeElement?.blur();    // sends what was typed there
+  flush();
+});
 
 async function leaveCode() {
   await saving;    // somebody can press Ctrl+S and then go on at once
@@ -500,11 +526,14 @@ $('new-file').onclick = guard(async () => {
 $('import-file').onclick = guard(async () => {
   const from = el('input', { required: true, placeholder: 'C:\\models\\w_my_gun.mdl' }), to = el('input', { required: true, placeholder: 'models/weapons/w_my_gun.mdl' });
   const choose = window.pywebview?.api?.choose_file && el('button', { type: 'button', onclick: async () => { const f = await window.pywebview.api.choose_file(); if (f) { from.value = f; to.value = suggest(f); } } }, 'Choose');
-  from.onchange = () => { if (!to.value) to.value = suggest(from.value); };
+  const file = () => from.value.trim().replace(/^"|"$/g, '');    // "Copy as path" of Windows puts these around it
+  let own = false;    // somebody has typed the place themselves
+  from.oninput = () => { if (!own) to.value = file() && suggest(file()); };
+  to.oninput = () => { own = !!to.value; };
   const { project } = state.project;
   if (!await ask('Add a file from this computer', [field('File', el('div', { className: 'line' }, from, choose || null)), field('Place in the add-on', to, 'A model needs its .mdl, .vvd, .vtx and .phy files, all in the same place.')], 'Add')) return;
-  await call('import_file', { project, source: from.value.replace(/^"|"$/g, ''), path: to.value });
-  view.forgetFiles();
+  await call('import_file', { project, source: file(), path: to.value });
+  forgetFiles();
   await refresh();
   toast(`Added ${to.value}`);
 });
@@ -534,6 +563,7 @@ function flush() {
   const { send, values } = queue;
   queue = {};
   if (send && Object.keys(values).length) inTurn(() => send(values));
+  else if (send) afterChange();    // what was typed is not finished yet, but reload() can have left out an answer because of it
   return sending;
 }
 // What the program may refuse is sent alone, because it refuses everything that comes with it.
@@ -542,10 +572,14 @@ function alone(send, values) {
   later(send, values);
   return flush();
 }
-// Nothing overtakes a change that is still on its way.
+// Nothing overtakes a change that is still on its way. waiting: what has not begun yet. Whoever closes the window does not wait for it, see beforeunload.
+const waiting = new Set();
 function inTurn(job) {
   changes++;
-  return sending = sending.then(guard(async () => { try { await job(); } catch (e) { refused = Date.now(); throw e; } }));
+  let begun;
+  const go = () => { waiting.delete(go); return begun ??= guard(async () => { try { await job(); } catch (e) { refused = Date.now(); throw e; } })(); };
+  waiting.add(go);
+  return sending = closing ? go() : sending.then(go);
 }
 // The same for a button that goes on with the add-on. False: a setting that somebody typed just before was refused. They must be able to read why.
 async function settled() {
@@ -555,6 +589,8 @@ async function settled() {
 }
 
 const thisPart = () => ({ ...common(), where: where(), name: state.row.slice(5) });
+// Write it into the loaded add-on as well, so that the next change starts from there. If the program refuses it, the next answer puts it right.
+const note = (to, settings) => { Object.assign(settingsOf(to) || {}, settings); };
 async function changeItem(settings, to) { await call('change_item', { ...to, settings }); afterChange(); }
 async function changePart(settings, to) { await call('change_part', { ...to, settings }); afterChange(); }
 // Never two at a time, and of many quick ones only the first and the newest.
@@ -594,11 +630,7 @@ async function drawForm() {
   if (!i) return putForm(state.project ? projectForm() : [], 'project', state.project?.project);
   // Somebody types and then clicks on another part or opens another add-on: the change arrives when that one is open already, but it belongs to this one.
   const key = p ? `part ${p.type}` : `${state.row} ${state.view}`, now = p ? thisPart() : common(), to = sameForm(key, now) ? formOf.to : now;    // old rows stay, so the new ones need the same to
-  const kind = p ? p.type : i.kind, send = settings => p ? changePart(settings, to) : changeItem(settings, to);
-  const stored = name => {    // as far as this window knows
-    const i = state.project?.project === to.project && state.project.items.find(x => x.class === to.item);
-    return (i && to.where ? i.parts[to.where]?.find(x => x.name === to.name) : i || null)?.settings[name];
-  };
+  const kind = p ? p.type : i.kind, send = settings => p ? changePart(settings, to) : changeItem(settings, to), place = () => settingsOf(to);
   state.fields[kind] ??= await call('describe_settings', { kind });
   const fields = state.fields[kind], out = [];
   if (p) {
@@ -606,13 +638,18 @@ async function drawForm() {
       const new_name = e.target.value;
       flush();
       inTurn(async () => {
-        const { part: made } = await call('change_part', { ...to, new_name });
+        const { part: made } = await call('change_part', { ...to, new_name }), old = to.name;
+        for (const x of itemOf(to)?.parts[to.where] || []) {
+          if (x.name === old) x.name = made.name;
+          if (x.settings.rel === old) x.settings.rel = made.name;
+        }
+        if (same(state.shown, { ...to, name: undefined })) view.rename(old, made.name);
         if (isOpen(to)) state.row = 'part:' + made.name;
         to.name = made.name;    // the form stays open, and what somebody types into it next belongs to the new name
         afterChange();
       });
     } })));
-    out.push(...await inputs(fields, p.settings, Object.keys(fields).filter(k => k !== 'rel'), send, stored, p));
+    out.push(...await inputs(fields, p.settings, Object.keys(fields).filter(k => k !== 'rel'), send, place, p));
     const buttons = [el('button', { onclick: single(() => copyPart(to)) }, i.kind === 'weapon' ? (state.view === 'first' ? 'Copy to the held weapon' : 'Copy to your hands') : 'Copy'),
       el('button', { onclick: single(async () => { await flush(); await call('remove_part', to); if (isOpen(to)) state.row = 'main'; await refresh(); toast(`Removed ${to.name}. "Undo" brings it back.`); }) }, 'Remove')];
     out.push(el('div', { className: 'buttons' }, buttons));
@@ -623,7 +660,7 @@ async function drawForm() {
       const names = Object.keys(fields).filter(k => fields[k].group === g);
       if (!names.length) continue;
       if (groups.length > 1) out.push(el('h3', {}, g));
-      out.push(...await inputs(fields, i.settings, names, send, stored));
+      out.push(...await inputs(fields, i.settings, names, send, place));
     }
     if (state.row === 'main' && state.view === 'first') out.push(el('p', { className: 'field' }, el('small', {}, 'Bigger or smaller? Use View FOV, or move the model forward or back.')));
     if (state.row === 'settings') {
@@ -637,7 +674,7 @@ function projectForm() {
   const p = state.project;
   const send = async values => { await call('change_project', { project: p.project, ...values }); afterChange(); guard(loadProjects)(); };
   const row = (label, name, value, help) => {
-    const { on } = typing(send, name, v => name !== 'name' || !!v.trim(), () => state.project?.project !== p.project ? undefined : name === 'name' ? state.project.name : state.project.info[name]);
+    const { on } = typing(send, name, v => name !== 'name' || !!v.trim(), () => state.project?.project !== p.project ? undefined : name === 'name' ? state.project : state.project.info);
     const box = el('input', { id: `f-project-${name}`, value, maxLength: 5000, ...on(() => box.value) });
     return field(label, box, help);
   };
@@ -665,35 +702,35 @@ const fill = (box, value) => { if (box === unsent) unsent = undefined; box.value
 // Does the program take this? As in studio/fields.py
 const takes = (f, v) => f.kind === 'text' || [v].flat().every(n => Number.isFinite(n) && (!f.options || n >= f.options[0] && n <= f.options[1]) && (f.kind !== 'integer' || Number.isInteger(n)));
 
-// What somebody types into one field is sent at once, so that the picture follows and nothing is lost when they close the window. But who types 0.5 begins with 0, and 150 begins with 15.
-// What the program does not take is only sent when they leave the field: then it says what is wrong, and what was there before comes back. stored: what is there now.
-function typing(send, name, good, stored) {
-  let before, waits = false, last, sent = 0;
-  const now = () => sent > upTo ? last : stored();
-  const change = (v, pause) => { later(send, { [name]: v }, pause); last = v; sent = changes; };
+// What somebody types into one field is sent after a short pause, so that the picture follows. But who types 0.5 begins with 0, and 150 begins with 15.
+// What the program does not take is only sent when they leave the field: then it says what is wrong, and what was there before comes back. place: where it stands in the loaded add-on.
+function typing(send, name, good, place) {
+  let before, waits = false;
+  const now = () => place()?.[name];
+  const change = (v, pause) => { later(send, { [name]: v }, pause); Object.assign(place() || {}, { [name]: v }); };    // as note() does it
   const typed = v => {
     before ??= { value: now(), begun: false };
     waits = !good(v);
     if (waits && queue.send !== send) return;
     before.begun = true;
     if (waits) delete queue.values[name];    // it was only the beginning of this
-    else change(v, typeof v === 'string' ? 300 : undefined);
+    else change(v, 300);
   };
   const left = v => {
     const old = before;
     before = undefined;
     if (!waits) return;
     waits = false;
-    if (typeof v === 'string' || [v].flat().every(Number.isFinite)) alone(send, { [name]: v });
+    if (!closing && (typeof v === 'string' || [v].flat().every(Number.isFinite))) alone(send, { [name]: v });
     if (old?.begun) change(old.value); else guard(refresh)();
   };
   return { change, now, on: read => ({ oninput: () => typed(read()), onchange: () => left(read()), onblur: () => { before = undefined; } }) };
 }
 
-async function inputs(fields, values, names, send, stored, p) {
+async function inputs(fields, values, names, send, place, p) {
   const out = [];
   for (const name of names) {
-    const f = fields[name], value = values[name], id = `f-${name}`, { change, now, on } = typing(send, name, v => takes(f, v), () => stored(name));
+    const f = fields[name], value = values[name], id = `f-${name}`, { change, now, on } = typing(send, name, v => takes(f, v), place);
     if (name === 'bone') { out.push(await attachedTo(values, send, p)); continue; }
     const numbers = (labels, step, axes = '') => el('div', { className: 'three' }, labels.map((text, k) => {
       const box = el('input', { type: 'number', id: `${id}-${k}`, step, value: Math.round(value[k] * 1000) / 1000, ...on(() => (now() || value).map((n, j) => j === k ? box.valueAsNumber : n)) });
@@ -728,7 +765,7 @@ async function inputs(fields, values, names, send, stored, p) {
       const groups = m.bodygroups.filter(g => g.choices > 1);
       if (!groups.length) continue;
       const chosen = () => {    // as the fields show it, because the choice before this one can still be on its way
-        const old = stored(name) || {};
+        const old = now() || {};
         return { ...old, ...Object.fromEntries(boxes.map(b => [b.dataset.group, Number(b.value)]).filter(([g, n]) => n || g in old)) };
       };
       const boxes = groups.map(g => el('select', { 'data-group': g.number, onchange: () => change(chosen()) }, Array.from({ length: g.choices }, (_, n) => el('option', { value: n, selected: (value[g.number] || 0) === n }, `Choice ${n + 1}`))));
@@ -736,7 +773,7 @@ async function inputs(fields, values, names, send, stored, p) {
       plain = true;
     } else {
       const path = f.kind !== 'text' || name === 'throw_model';    // half a path is a mistake
-      const box = el('input', { id, value, maxLength: 300, spellcheck: false, ...(path ? { onchange: e => alone(send, { [name]: e.target.value }) } : on(() => box.value)) });
+      const box = el('input', { id, value, maxLength: 300, spellcheck: false, ...(path ? { 'data-path': '', onchange: e => alone(send, { [name]: e.target.value }) } : on(() => box.value)) });
       const pickable = ['model', 'material', 'sound'].includes(f.kind) ? f.kind : name === 'throw_model' ? 'model' : '';
       input = pickable ? el('div', { className: 'line' }, box, el('button', { onclick: guard(async e => { e.preventDefault(); const v = await pick(pickable, box.value, name); if (v) { fill(box, v); change(v); flush(); } }) }, 'Choose')) : box;
     }
@@ -1070,7 +1107,7 @@ $('projects').onchange = guard(async e => {
 });
 $('new-project').onclick = working('', newProject);
 $('import').onclick = guard(importAddon);
-$('undo').onclick = guard(async () => { const { project } = state.project; if (!await leaveCode() || !await settled()) return; const r = await call('undo', { project }); view.forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
+$('undo').onclick = guard(async () => { const { project } = state.project; if (!await leaveCode() || !await settled()) return; const r = await call('undo', { project }); forgetFiles(); await refresh(); toast(`Undone: ${r.undone}`); });
 $('check').onclick = guard(checkAddon);
 $('help').onclick = guard(helpPages);
 $('make').onclick = working('Make add-on', makeAddon);
@@ -1096,7 +1133,19 @@ addEventListener('input', e => { lastTyped = Date.now(); if ($('form').contains(
 // Whoever leaves a field sees what is stored: the agent can have changed the same thing in the meantime. No change event comes when the old text stands there again.
 const finished = async e => { if (e.target === unsent) { unsent = undefined; await null; await drawForm(); } };
 addEventListener('change', e => finished(e).catch(() => {}));
-addEventListener('focusout', e => { if (document.activeElement !== e.target) finished(e).catch(() => {}); });    // it is still the active one if somebody only went to another program
+addEventListener('focusout', e => {
+  if (document.activeElement === e.target) return;    // somebody only went to another program
+  if (e.target === held) leaveHeld();
+  finished(e).catch(() => {});
+});
+// The browser sends a change event in that moment too. But whoever looks up the rest of a path there has not finished it, so it waits until they really leave the field.
+let held;
+addEventListener('change', e => {
+  held = undefined;
+  if (e.isTrusted && e.target.matches('[data-path]') && e.target === document.activeElement && !document.hasFocus()) { held = e.target; e.stopImmediatePropagation(); }
+}, true);
+const leaveHeld = () => held?.dispatchEvent(new Event('change', { bubbles: true }));
+addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === held) leaveHeld(); });
 async function watch() {
   if (over) return;
   try {
@@ -1111,7 +1160,7 @@ async function watch() {
       toast(`${p.name} is not there any more, so it was closed.`, true);
     } else if (!missing && same() && !queue.send && !view.dragging && Date.now() - lastTyped > 2000) {
       const now = await (await api('revision', { project: p.project })).json();
-      if (same() && now.revision !== state.project.revision && now.last_change?.by === 'agent') { view.forgetFiles(); state.bones = {}; await refresh(); }
+      if (same() && now.revision !== state.project.revision && now.last_change?.by === 'agent') { forgetFiles(); await refresh(); }
     }
     drawStatus();
   } catch { /* the next round tries again */ }

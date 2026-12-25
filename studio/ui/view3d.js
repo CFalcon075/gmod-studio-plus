@@ -7,8 +7,9 @@ import { TransformControls } from './vendor/three/controls/TransformControls.js'
 const deg = THREE.MathUtils.radToDeg;
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 
-// 12 numbers from Python -> Matrix4
+// 12 numbers from Python -> Matrix4, and back
 function matrix(m) { return new THREE.Matrix4().set(...m, 0, 0, 0, 1); }
+function numbers(m) { return m.clone().transpose().toArray().slice(0, 12); }
 
 // The reverse of place() in studio/maths.py: [pos, angle] of m seen from frame.
 export function unplace(frame, m) {
@@ -22,10 +23,10 @@ export function unplace(frame, m) {
 }
 
 export class View {
-  // api(path, query) -> Response. events: pick(thing), moved(thing, {pos, angle} or {size})
+  // api(path, query) -> Response. events: pick(thing), and moving(thing, what) and moved(thing, what). what: see result(), or {factor}, or {} if nothing moved
   constructor(canvas, api, events) {
     this.canvas = canvas; this.api = api; this.events = events;
-    this.meshes = new Map(); this.textures = new Map();
+    this.meshes = new Map(); this.textures = new Map(); this.drags = 0;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
@@ -82,14 +83,14 @@ export class View {
     requestAnimationFrame(() => { this.waiting = false; this.renderer.render(this.scene, this.camera); });
   }
 
-  // Show a new list of things. keep = false moves the camera to a good place.
-  async show(scene, project, selected, keep) {
+  // Show a new list of things. keep = false moves the camera to a good place. drags: how many there were when somebody asked for this list.
+  async show(scene, project, selected, keep, drags) {
     const turn = this.turn = (this.turn || 0) + 1;
     const made = await Promise.all(scene.things.filter(t => !t.hidden || t.key === selected).map(t => this.make(t, project).catch(error => {
       scene.notes.push(`${t.key}: ${error.message}`);
       return null;
     })));
-    if (turn !== this.turn || this.dragging) return false;    // something newer is on its way
+    if (turn !== this.turn || this.dragging || drags !== this.drags) return false;    // something newer is on its way
     this.group.clear();
     for (const object of made) if (object) this.group.add(object);
     this.kind = scene.view;
@@ -246,6 +247,14 @@ export class View {
 
   setMode(mode) { this.mode = mode; this.select(this.selected); }
 
+  // A part has a new name. The arrows stay at it, because somebody can be moving it right now.
+  rename(from, to) {
+    const thing = this.find(from)?.userData.thing;
+    if (!thing?.part) return;
+    if (this.selected === from) this.selected = to;
+    thing.key = thing.part = to;
+  }
+
   startDrag() {
     const object = this.find(this.selected);
     this.handle.updateMatrix();
@@ -270,11 +279,17 @@ export class View {
     this.draw();
   }
 
-  result(thing) {
+  // Where the thing is after the step, as its settings count it.
+  place(thing) {
     let step = this.step;
     if (thing.setting === 'view' && thing.mirrored) step = new THREE.Matrix4().multiplyMatrices(MIRROR, step).multiply(MIRROR);
-    const [pos, angle] = unplace(this.frame, new THREE.Matrix4().multiplyMatrices(step, this.logical));
-    return { pos, angle };
+    return new THREE.Matrix4().multiplyMatrices(step, this.logical);
+  }
+
+  // What the step has changed, {pos, angle}. Whatever it leaves alone is undefined, because the settings can be newer than the picture.
+  result(thing) {
+    const [pos, angle] = unplace(this.frame, this.place(thing)), [old] = unplace(this.frame, this.logical), other = (n, k) => Math.abs(n - old[k]) > 0.0015;
+    return { pos: pos.some(other) ? pos.map((n, k) => other(n, k) ? n : undefined) : undefined, angle: this.arrows.mode === 'rotate' ? angle : undefined };
   }
 
   endDrag() {
@@ -282,9 +297,11 @@ export class View {
     if (!this.before || !object) return;
     const thing = object.userData.thing;
     this.before = null;
-    if (this.mode === 'scale') { if (this.factor) this.events.moved(thing, { factor: this.factor }); }
-    else if (this.step) this.events.moved(thing, this.result(thing));
+    this.drags++;
+    this.events.moved(thing, this.factor ? { factor: this.factor } : this.step ? this.result(thing) : {});
+    if (this.step) thing.handle = numbers(this.place(thing));
     this.step = this.factor = null;
+    this.select(this.selected);    // the next drag starts from here, and that can be before the new picture has come
   }
 
   click(e) {

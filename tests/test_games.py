@@ -149,6 +149,13 @@ class OneBuild(unittest.TestCase):
             do("put_into_game", project=p, user_agreed=True)
         self.assertIsNone(do("change_project", project=p, game="gmod10")["target"])
 
+    def test_spaces_in_the_name_of_the_folder(self):
+        for name in ("Garry's  Mod", "Garry's\u3000Mod"):
+            game, p = make_game(name=name), new_project()
+            do("choose_game", project=p, folder=str(game))
+            target = do("get_project", project=p)["target"]
+            self.assertEqual((target["folder"], target["problem"]), (str(game), ""))
+
     def test_wrong_games_are_refused(self):
         with self.assertRaisesRegex(StudioError, "GMod 11"):
             do("create_project", name="Eleven", game_folder=str(make_game(built="2009-03-25")))

@@ -90,14 +90,18 @@ def pieces(data):
             yield piece
 
 
-def write(path, data):
-    """Write a file in one step, so that nobody ever reads half of it. data: see pieces()."""
+def write(path, data, safe=True):
+    """Write a file in one step, so that nobody ever reads half of it. data: see pieces().
+    safe: a power cut cannot take it away again. That takes a moment for each file, too long for thousands of them."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.unlink(missing_ok=True)  # never write into something that is there already, it could be a link
     try:
         with open(temporary, "wb") as f:
             f.writelines(pieces(data))
+            if safe:
+                f.flush()
+                os.fsync(f.fileno())
         for attempt in range(50):
             try:
                 os.replace(temporary, path)

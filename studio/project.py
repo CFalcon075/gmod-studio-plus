@@ -145,14 +145,14 @@ def _clean(data, trouble):
             build = target["build"]
             if min(int(b) for b in (*target["builds"], build or 0)) < 0:  # -9 is GMod 9 for the checker, and that one does not belong here
                 raise StudioError("there is no such build of the game")
-            out["target"] = {"folder": _text(target["folder"]), "build": None if build is None else int(build), "builds": [int(b) for b in target["builds"]],
+            out["target"] = {"folder": _folder(target["folder"]), "build": None if build is None else int(build), "builds": [int(b) for b in target["builds"]],
                              "version": _text(target["version"]), "sure": _text(target["sure"])}
         if (old := data.get("imported")) is not None:
             if not re.fullmatch(r"\d{0,20}", old["id"]) or old["type"] not in fields.WORKSHOP_TYPES or not set(old["tags"]) <= set(fields.WORKSHOP_TAGS) or not math.isfinite(old["time"]):
                 raise StudioError("what it says about the imported add-on is not possible")
             out["imported"] = {"from": _text(old["from"]), "id": old["id"], "type": old["type"], "tags": list(old["tags"])[:2], "time": float(old["time"])}
         if (last := data.get("last_change")) is not None:
-            out["last_change"] = {"label": _text(last["label"]), "by": "agent" if last["by"] == "agent" else "you", "time": float(last["time"])}
+            out["last_change"] = {"label": _text(last["label"][:LONGEST]), "by": "agent" if last["by"] == "agent" else "you", "time": float(last["time"])}
             if not math.isfinite(out["last_change"]["time"]):
                 raise StudioError("the time of the last change is not a number")
         return out
@@ -171,6 +171,11 @@ def _text(value, what="a text"):
     if len(value) > LONGEST:
         raise StudioError(f"{what} is too long, at most {LONGEST} characters are possible")
     return value
+
+
+def _folder(value):
+    """Its name can have two spaces in a row, or other kinds of spaces. They stay as they are."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", value) if _text(value) else ""
 
 
 def details(values):
@@ -247,9 +252,12 @@ class Project:
         entry = {"label": self.label, "by": by, "time": time.time(), "files": self._backups, "project": json.loads(before)}
         older = max((self.folder / "history").glob("*/entry.json"), default=None)
         if by == "you" and not self._backups and older:  # moving a slider is one step to undo, not fifty
-            last = json.loads(older.read_text(encoding="utf-8"))
-            if (last["label"], last["by"], last["files"]) == (self.label, by, []) and entry["time"] - last["time"] < 3:
-                entry["project"], self._entry = last["project"], older.parent
+            try:
+                last = json.loads(older.read_text(encoding="utf-8"))
+                if (last["label"], last["by"], last["files"]) == (self.label, by, []) and entry["time"] - last["time"] < 3:
+                    entry["project"], self._entry = last["project"], older.parent
+            except (ValueError, KeyError, TypeError, RecursionError, OSError):
+                pass  # it is damaged, so this change is a step of its own
         self._entry.mkdir(parents=True, exist_ok=True)
         write(self._entry / "entry.json", json.dumps(entry, ensure_ascii=False).encode())
         self.data["last_change"] = {"label": self.label, "by": by, "time": entry["time"]}
@@ -266,7 +274,7 @@ class Project:
                     entry = json.loads(file.read_text(encoding="utf-8"))
                     self._entry, self._backups = file.parent, entry["files"]
                     before = _clean(entry["project"], "the older state")
-                    entry["label"] = _text(entry["label"])
+                    entry["label"] = _text(entry["label"][:LONGEST])
                     if self._backups or {**before, "revision": 0, "last_change": None} != {**current, "revision": 0, "last_change": None}:
                         self._put_back()
                         break
@@ -330,6 +338,8 @@ class Project:
 
     def write_file(self, name, data):
         text, full = self.path(name)
+        if isinstance(data, bytes) and full.is_file() and full.stat().st_size == len(data) and full.read_bytes() == data:
+            return text  # nothing to undo
         self._backups.append({"path": text, "copy": self._keep(full) if full.is_file() else None})
         write(full, data)
         return text

@@ -94,6 +94,8 @@ class Projects(unittest.TestCase):
         before = project_file(p)
         do("change_item", project=p, settings={"damage": 30})
         do("change_project", project=p, name=before["name"], author=before["info"]["author"])
+        shared = "lua/weapons/test_thing/shared.lua"
+        do("write_file", project=p, path=shared, text=do("read_file", project=p, path=shared))
         self.assertEqual(project_file(p), before)
         self.assertIn("changed damage", do("undo", project=p)["undone"])
         self.assertNotEqual(project_file(p)["items"][0]["settings"]["damage"], 30)
@@ -134,6 +136,20 @@ class Projects(unittest.TestCase):
         self.assertEqual(do("get_project", project=p)["info"]["description"], ("word " * 1000).strip())
         with mock.patch("studio.project.LARGEST", 50_500):  # smaller is always possible
             do("remove_item", project=p, item="test_thing")
+        with Project(p).change("x" * 9000, "agent") as d:
+            d["name"] = "Another one"
+        self.assertEqual((do("get_project", project=p)["last_change"]["label"], do("undo", project=p)["undone"]), ("x" * 5000,) * 2)
+
+    def test_a_power_cut_takes_no_project_away(self):
+        """Without this, Windows can leave a file behind that has the right length and only zeros in it."""
+        p = new_project()
+        for files, job, more in ((2, "change_item", {"settings": {"damage": 30}}),  # the step and the project
+                                 (1, "undo", {}), (3, "write_file", {"path": "lua/autorun/x.lua", "text": "-- 1"}),
+                                 (4, "write_file", {"path": "lua/autorun/x.lua", "text": "-- 2"}),  # and the old text
+                                 (2, "undo", {}), (1, "make_addon", {})):  # only the list of what it made
+            with self.subTest(job, **more), mock.patch("os.fsync") as sure:
+                do(job, project=p, **more)
+                self.assertEqual(sure.call_count, files)
 
     def test_a_failed_change_leaves_nothing_behind(self):
         p = new_project()

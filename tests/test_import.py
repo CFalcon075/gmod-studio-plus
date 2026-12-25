@@ -505,7 +505,7 @@ class Import(unittest.TestCase):
             do("change_project", project=p, game=game)
             with mock.patch.object(actions.store, "LARGEST_TEXT", 2000):
                 found = do("check_addon", project=p)
-            self.assertEqual((found["errors"], sum("not checked" in x["text"] for x in found["problems"])), (0, 3), found["problems"])
+            self.assertEqual((found["errors"], sum("not all files were checked" in x["text"] for x in found["problems"])), (0, 2), found["problems"])
         do("change_project", project=p, game="gmod13")
         do("add_item", project=p, kind="weapon", name="Zzz")
         with mock.patch.object(actions, "MOST_SCRIPTS", 30_000):
@@ -541,6 +541,17 @@ class Import(unittest.TestCase):
                     found = do("check_addon", project=p)
                     self.assertEqual((found["errors"], found["warnings"]), (errors, warnings), found["problems"])
                     self.assertEqual(words in str(found["problems"]), "use" in files and (errors or warnings) > 0)
+
+    def test_what_is_wrong_in_the_line_itself_stays_an_error(self):
+        """A file that was not read can bring a function along, but no file makes these lines right."""
+        code = b'ENT.Type = "anim"\nSWEP.AdminOnly = true\nfunction ENT:SetupDataTables() end\nfunction ENT:Mine() self:GetPos() end\nent:SetColor( 1, 2, 3, 4 )\n'
+        files = {"init": b'AddCSLuaFile( "cl_init.lua" )\nAddCSLuaFile( "shared.lua" )\ninclude( "shared.lua" )\n', "cl_init": b'include( "shared.lua" )\n', "shared": code}
+        p = self.bring(gma({**{f"lua/entities/one/{n}.lua": text for n, text in files.items()}, "lua/autorun/large.lua": b"-- " + b"x" * 3000}))["project"]
+        for game, errors, warnings in (("gmod10", {2, 3}, {4}), ("gmod13", set(), {5})):
+            do("change_project", project=p, game=game)
+            with self.subTest(game), mock.patch.object(actions.store, "LARGEST_TEXT", 2000):
+                found = [x for x in do("check_addon", project=p)["problems"] if x["file"].endswith("one/shared.lua")]
+                self.assertEqual([{x["line"] for x in found if x["level"] == level} for level in ("error", "warning")], [errors, warnings], found)
 
     def test_two_make_the_addon_at_once(self):
         """The person at the window and the agent."""

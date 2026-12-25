@@ -632,9 +632,10 @@ def _own_checks(p, c):
     return out
 
 
-# Errors that say what no file does: something is missing, or a name is used that the game does not have.
-NEEDS_ALL = re.compile(r"Not sent|The players' computers|(ENT\.Type|TOOL\.\w+) is not|Spawnable, but"
-                       r"|:?[\w.:]+: (gone in GMod 13|GMod 13 only|exists only from|no longer exists|first listed in|this is GMod 9 code)")
+# Errors that say what no file does: something is missing, or a function is called that the game does not have. Another file of the add-on can make such a function.
+# A field like SWEP.AdminOnly and a function like ENT:SetupDataTables() stay an error, because they stand in the file itself.
+NEEDS_ALL = re.compile(r"Not sent|The players' computers|(ENT\.Type|TOOL\.\w+) is not|Spawnable, but|SetColor takes one colour|SetModelScale takes a number|GetColor returns one colour|self:\w+: before v15"
+                       r"|(?!(SWEP|ENT|TOOL)\.)(\w+\.|:)?\w+: (gone in GMod 13|GMod 13 only|exists only from|no longer exists|first listed in|this is GMod 9 code)")
 
 
 def _check(p, c, folder, not_read):
@@ -642,7 +643,7 @@ def _check(p, c, folder, not_read):
     problems, builds = help.check(folder, p.data["game"], uses_looks, _build(p.data))
     for x in problems if not_read else ():
         if NEEDS_ALL.match(x["text"]):
-            x |= {"level": "warning", "text": f"{x['text']} Or it stands in one of the files that were not checked."}
+            x |= {"level": "warning", "text": f"{x['text']} This can be wrong, because not all files were checked."}
     why = {True: f"it has more than {store.LARGEST_TEXT // 1_000_000} MB", False: f"the check reads only {MOST_SCRIPTS // 1_000_000} MB of scripts"}
     first = [_entry("warning", f"not checked, because {why[large]}. The check does not know the functions that are made in it.", name) for name, large in not_read[:10]]
     if not_read[10:]:  # a large add-on can bring thousands of them, and then nobody would see the rest of the list

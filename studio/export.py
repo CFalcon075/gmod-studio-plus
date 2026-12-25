@@ -386,7 +386,7 @@ def build(project, new):
     for name, data in new.items():
         file = real_path(target, name)
         if not file.is_file() or file.stat().st_size != size_of(data) or not begins_with(data, file):
-            write(file, data)
+            write(file, data, safe=False)  # it can always be made again
     write(made, ("\n".join(sorted(new)) + "\n").encode("utf-8"))
     return target
 

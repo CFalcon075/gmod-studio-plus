@@ -16,7 +16,7 @@ from unittest import mock
 from common import HAS_HL2, HOME, do, new_project
 from test_games import everything, make_game
 
-from studio import config, content, games, install, keyvalues, mdl, server, vtf
+from studio import actions, config, content, games, install, keyvalues, mdl, server, vtf
 from studio.fields import StudioError
 from studio.project import Project
 
@@ -100,6 +100,17 @@ class ForeignProject(unittest.TestCase):
         entry.write_text(good, encoding="utf-8")
         do("undo", project=self.project)
         self.assertNotIn("lua/autorun/x.lua", Project(self.project).files())
+
+    def test_a_damaged_step_stops_nobody(self):
+        """After a power cut the newest file can be full of zeros. Then only this one step cannot be undone."""
+        for number, text in enumerate(("", "\0" * 500, "[]", "{}", "null", "[" * 100000), 50):
+            with self.subTest(text[:9]):
+                max((self.folder / "history").glob("*/entry.json")).write_text(text, encoding="utf-8")
+                actions.run("change_item", {"project": self.project, "settings": {"damage": number}}, "you")
+                self.assertEqual(Project(self.project).item("")["settings"]["damage"], number)
+                self.assertIn("changed damage", do("undo", project=self.project)["undone"])
+                with self.assertRaisesRegex(StudioError, "cannot be undone"):
+                    do("undo", project=self.project)
 
     def test_links_are_not_followed(self):
         link(self.folder / "source" / "lua" / "autorun", self.victim)

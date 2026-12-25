@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import time
 import traceback
 import webbrowser
 from pathlib import Path
@@ -74,6 +75,7 @@ def main():
             api._window = webview.create_window("GMod Studio Plus", address, js_api=api, width=1360, height=860, min_size=(900, 600), background_color="#4c5844",
                                                 localization={"global.quitConfirmation": "Your changes in the open file are not saved yet. Close the program without saving them?"})
             webview.start(private_mode=False, storage_path=str(config.HOME / ".window"))
+            time.sleep(0.5)  # the page sends what somebody typed last only while it closes, and that arrives a moment later
             return server.finish(running)
         except Exception:
             note("The window could not be opened, so the program uses the web browser.\n" + traceback.format_exc())
