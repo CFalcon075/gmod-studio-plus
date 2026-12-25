@@ -16,10 +16,10 @@ from pathlib import Path
 
 from . import config, games
 from .config import lock, pieces, write
-from .export import begins_with
 from .fields import GAMES, StudioError
 from .project import check_name, is_link
 
+HALF = "This program was stopped while it was putting the add-on in, so a file can be only half there. "
 MARKER = "gmod_studio_plus.json"
 PREFIX = "studio_"
 
@@ -86,6 +86,19 @@ def _fingerprint(data):
     return found.hexdigest()
 
 
+def _half_written(file, new=None):
+    """Was this program stopped while it wrote this file? Then it begins like the content new, and nothing comes after that, or only zeros:
+    after a power cut Windows can know how long a file is, but not what was in it. Without new: an empty file, or one with only zeros."""
+    with open(file, "rb") as f:
+        for piece in pieces(new) if new is not None else ():
+            there = f.read(len(piece))
+            if there != piece:
+                if not piece.startswith(there.rstrip(b"\0")):
+                    return False
+                break
+        return not any(rest.strip(b"\0") for rest in iter(lambda: f.read(1 << 20), b""))
+
+
 def _is_real(path, kind):
     """True for a real folder or file. Links, junctions and other special things are not real."""
     try:
@@ -100,7 +113,7 @@ def _is_real(path, kind):
 
 
 def _state(target, name, known, new=None):
-    """What became of a file: "missing", "same" (as this program wrote it) or "changed" by somebody else. known: its fingerprints, new: what comes there now."""
+    """What became of a file: "missing", "same" (as this program wrote it, maybe only half) or "changed" by somebody else. known: its fingerprints, new: what comes there now."""
     folder = target
     for part in check_name(name)[:-1]:
         folder = folder / part
@@ -111,9 +124,11 @@ def _state(target, name, known, new=None):
         return "missing"
     if os.lstat(file).st_nlink > 1:  # the same file has a second name somewhere else
         return "changed"
-    if _fingerprint(file) in known or known and (not os.path.getsize(file) or new is not None and begins_with(new, file)):
-        return "same"  # the last two: this program was stopped in the middle of writing it
-    return "changed"
+    return "same" if _fingerprint(file) in known or known and _half_written(file, new) else "changed"
+
+
+def _some(names):
+    return ", ".join(names[:10]) + (f" and {len(names) - 10} more" if names[10:] else "")
 
 
 def _place(garrysmod, project):
@@ -143,7 +158,7 @@ def _ours(target, record):
         return
     if record:
         if _is_real(target / MARKER, "file"):
-            if _number(target) == record["id"] or _marker(record).startswith((target / MARKER).read_bytes()):  # the second: stopped while writing it
+            if _number(target) == record["id"] or _half_written(target / MARKER, _marker(record)):
                 return
         elif record.get("leaving"):
             return
@@ -189,16 +204,17 @@ def put(garrysmod, project, new, source=""):
             _ours(target, record)
         if record and there and record.get("source", source) != source and not record.get("out") and Path(record["source"]).is_dir():
             raise StudioError(f"another add-on with the same name is in this game. It was made in {record['source']}. Take that one out first.")
-        first = not there or not record or bool(record.get("out"))
+        first = not there or not record or bool(record.get("out")) or record.get("unfinished") == "new"  # stopped the first time, so the game does not know it yet
         if not record or not there:
             record = {"id": secrets.token_hex(16), "project": project, "game_folder": str(garrysmod), "folder": str(target), "files": {}}
-        known = record["files"]
+        known, stopped = record["files"], HALF if record.get("unfinished") else ""
         if foreign := sorted(n for n, data in new.items() if _state(target, n, known.get(n, ()), data) == "changed"):
-            raise StudioError(f"in {target} these files are different from what this program wrote: {', '.join(foreign[:10])}. Nothing was changed. "
+            raise StudioError(f"in {target} these files are different from what this program wrote: {_some(foreign)}. Nothing was changed. {stopped}"
                               "Copy what you want to keep into the add-on, delete those files there, then try again.")
         # Written down before the first file, with the old and the new fingerprint, so that a crash in the middle leaves nothing unknown behind.
         prints = {n: _fingerprint(d) for n, d in new.items()}
-        record = {**{k: v for k, v in record.items() if k not in ("leaving", "out")}, "source": source, "files": {**known, **{n: [*known.get(n, ()), h] for n, h in prints.items()}}}
+        record = {**{k: v for k, v in record.items() if k not in ("leaving", "out")}, "unfinished": "new" if first else True, "source": source,
+                  "files": {**known, **{n: [*known.get(n, ()), h] for n, h in prints.items()}}}
         records[_key(target)] = record
         _save(records)
         target.mkdir(parents=True, exist_ok=True)
@@ -217,8 +233,10 @@ def put(garrysmod, project, new, source=""):
                 written.append(name)
         gone, kept = _remove(target, {n: h for n, h in known.items() if n not in new})
         record["files"] = {**{n: known[n] for n in kept}, **{n: [h] for n, h in prints.items()}}
+        del record["unfinished"]
         _save(records)
-    return {"folder": str(target), "new": first, "written": written, "removed": gone, "left_alone": kept}
+    note = f"Some files do not belong to the add-on any more, but they are different from what this program wrote, so they are still there. {stopped}Delete them if nobody needs them." if kept else ""
+    return {"folder": str(target), "new": first, "written": written, "removed": gone, "left_alone": kept, "note": note}
 
 
 def _write(file, data):
@@ -249,6 +267,9 @@ def take_out(garrysmod, project):
             note = "The folder was already gone."
         else:
             _ours(target, record)
+            if record.get("unfinished") and (half := sorted(n for n, known in record["files"].items() if _state(target, n, known) == "changed")):
+                raise StudioError(f"in {target} these files are different from what this program wrote: {_some(half)}. Nothing was removed. {HALF}"
+                                  "Put the add-on in once more and then take it out. Or copy what you want to keep, delete those files there, then try again.")
             record["leaving"] = True  # from here on the marker may be missing, if this is stopped in the middle
             records[_key(target)] = record
             _save(records)
@@ -256,7 +277,7 @@ def take_out(garrysmod, project):
             others = [n for n in _contents(target) if n != MARKER]
             if others:
                 # The folder stays, with the marker, so that the add-on can be put in again later.
-                records[_key(target)] = {**{k: v for k, v in record.items() if k != "leaving"}, "out": True, "files": {n: record["files"][n] for n in kept}}
+                records[_key(target)] = {**{k: v for k, v in record.items() if k not in ("leaving", "unfinished")}, "out": True, "files": {n: record["files"][n] for n in kept}}
                 _save(records)
                 return {"folder": str(target), "removed": gone, "left_alone": others,
                         "note": "Things that somebody else changed or added were left alone, so the folder is still there."}

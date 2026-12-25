@@ -123,15 +123,13 @@ def change_project(project: str, name: str | None = None, game: str | None = Non
         raise StudioError(f"game must be one of: {', '.join(fields.GAMES)}")
     if name is not None and not name.strip():
         raise StudioError("the name must not be empty")
-    p = Project(project)
+    p, new = Project(project), store.details({k: v for k, v in (("name", name), ("author", author), ("version", version), ("description", description)) if v is not None})
     with p.change("changed the add-on's details", by) as d:
-        d["name"] = " ".join(name.split()) if name is not None else d["name"]
+        d["name"] = new.pop("name", d["name"])
+        d["info"].update(new)
         if game and game != d["game"]:
             _switch(p, d, game)
             d.pop("target", None)  # that installed game has another version
-        for key, value in (("author", author), ("version", version), ("description", description)):
-            if value is not None:
-                d["info"][key] = " ".join(value.split())
     return _overview(p)
 
 
@@ -544,12 +542,16 @@ def delete_file(project: str, path: str, by: str = "agent") -> dict[str, Any]:
 
 # ---------------------------------------------------------------- finishing
 
+def _entry(level, text, file=""):
+    return {"level": level, "file": file, "line": 0, "text": text, "builds": "all"}
+
+
 def _own_checks(p, c):
     """Problems that only this program can see."""
     out = []
 
     def add(level, text, file=""):
-        out.append({"level": level, "file": file, "line": 0, "text": text, "builds": "all"})
+        out.append(_entry(level, text, file))
 
     for name in export.left_out(p):
         add("warning", f"{name}: left out of the add-on, because " + ("the game takes no such file from this place" if store.takes_more(p.data) else
@@ -630,10 +632,22 @@ def _own_checks(p, c):
     return out
 
 
-def _check(p, c, folder, too_large):
+# Errors that say what no file does: something is missing, or a name is used that the game does not have.
+NEEDS_ALL = re.compile(r"Not sent|The players' computers|(ENT\.Type|TOOL\.\w+) is not|Spawnable, but"
+                       r"|:?[\w.:]+: (gone in GMod 13|GMod 13 only|exists only from|no longer exists|first listed in|this is GMod 9 code)")
+
+
+def _check(p, c, folder, not_read):
     uses_looks = any(look.needs_look_code(c, i) for i in p.data["items"])
     problems, builds = help.check(folder, p.data["game"], uses_looks, _build(p.data))
-    problems = [{"level": "warning", "file": name, "line": 0, "builds": "all", "text": "too large to be checked"} for name in too_large] + _own_checks(p, c) + problems
+    for x in problems if not_read else ():
+        if NEEDS_ALL.match(x["text"]):
+            x |= {"level": "warning", "text": f"{x['text']} Or it stands in one of the files that were not checked."}
+    why = {True: f"it has more than {store.LARGEST_TEXT // 1_000_000} MB", False: f"the check reads only {MOST_SCRIPTS // 1_000_000} MB of scripts"}
+    first = [_entry("warning", f"not checked, because {why[large]}. The check does not know the functions that are made in it.", name) for name, large in not_read[:10]]
+    if not_read[10:]:  # a large add-on can bring thousands of them, and then nobody would see the rest of the list
+        first.append(_entry("warning", f"and {len(not_read) - 10} more file{'s were' if not_read[11:] else ' was'} not checked for such a reason"))
+    problems = first + _own_checks(p, c) + problems
     problems.sort(key=lambda x: x["level"] != "error")
     return {"ok": not any(x["level"] == "error" for x in problems), "errors": sum(x["level"] == "error" for x in problems),
             "warnings": sum(x["level"] == "warning" for x in problems), "checked_for": builds, "problems": problems,
@@ -650,13 +664,12 @@ def make_addon(project: str) -> dict[str, Any]:
         c = _content(p)
         files = export.files(p, c)
         folder = export.build(p, files)
-    result, other = _check_files(p, c, files), export.not_ours(folder, files)
-    for name in other[:20]:
-        result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"not from this program: {name}. It lay in the folder "
-                                   "for the finished add-on already. Delete it, or read it before you copy anything from there into a game."})
-    if other[20:]:
-        result["problems"].append({"level": "warning", "file": "", "line": 0, "builds": "all", "text": f"and {len(other) - 20} more files that are not from this program"})
-    result["warnings"] += min(len(other), 21)
+        other = export.not_ours(folder, files)
+    result = _check_files(p, c, files)
+    foreign = [f"not from this program: {name}. It lay in the folder for the finished add-on already. Delete it, or read it before you copy anything from there into a game."
+               for name in other[:20]] + ([f"and {len(other) - 20} more file{'s that are' if other[21:] else ' that is'} not from this program"] if other[20:] else [])
+    result["problems"][:0] = [_entry("warning", text) for text in foreign]  # first, because an add-on can bring so many warnings along that nobody sees the last ones
+    result["warnings"] += len(foreign)
     return {**result, "folder": str(folder), "files": sorted(files), "upload": _upload(p, folder)}
 
 
@@ -684,23 +697,27 @@ def _check_files(p, c, files):
         root = Path(folder) / p.name
         for place in {(root / name).parent for name in files}:
             place.mkdir(parents=True, exist_ok=True)
-        left, too_large = MOST_SCRIPTS, []
-        for name, data in files.items():
-            if name.endswith((".lua", ".txt", ".json")):  # the check reads only scripts and the details of the add-on
-                size = export.size_of(data)
-                if size > min(left, store.LARGEST_TEXT):
-                    size, data = 0, b""
-                    too_large.append(name)
-                left -= size
-                config.write(root / name, data)
-        return _check(p, c, root, too_large)
+        left, not_read, own = MOST_SCRIPTS, [], ("info.txt", *(f"{store.item_folder(i)}/" for i in p.data["items"]))  # what this program made itself is read first
+        for name, data in sorted(files.items(), key=lambda f: not f[0].startswith(own)):
+            if not name.endswith((".lua", ".txt", ".json")):
+                continue
+            if not name.endswith(".lua") and (p.data["game"] == "gmod13" or not name.endswith("info.txt")):
+                data = b""  # the check only looks if it is there
+            size = export.size_of(data)
+            if size > min(left, store.LARGEST_TEXT):
+                not_read.append((name, size > store.LARGEST_TEXT))
+                size, data = 0, b""
+            left -= size
+            with open(root / name, "wb") as f:
+                f.writelines(config.pieces(data))
+        return _check(p, c, root, not_read)
 
 
 @action
 def put_into_game(project: str, user_agreed: bool = False, even_with_errors: bool = False, by: str = "agent") -> dict[str, Any]:
     """Put the finished add-on into the addons folder of the chosen game (choose_game), or update it there. This changes the user's game folder,
     so ASK THE USER FIRST and name the game; call it with user_agreed = true only after they said yes to exactly this. It never starts or closes the game.
-    It writes only into its own folder studio_<project> and leaves alone what others put or changed there. Tell the user the text in "next".
+    It writes only into its own folder studio_<project> and leaves alone what others put or changed there. Tell the user the text in "next", and "note" if it says something.
     even_with_errors is only for an imported add-on, where the check can be wrong about code that has always worked: tell the user the errors, and ask if they want it anyway."""
     p = Project(project)
     game = _game_folder(p, user_agreed, by)
@@ -836,9 +853,10 @@ def from_outside(arguments):
 
 @action
 @strangers
-def list_addons(folder: str) -> list[dict[str, Any]]:
-    """List the add-ons that lie in a game (its folder from list_games) or in any other folder, to choose one for find_warning_signs."""
-    return warning_signs.addons(folder)
+def list_addons(folder: str, search: str = "") -> list[dict[str, Any]]:
+    """List the add-ons that lie in a game (its folder from list_games) or in any other folder, to choose one for find_warning_signs.
+    search: words that must all be in the name of the add-on's folder, for example "weapon ak47"."""
+    return [a for a in warning_signs.addons(folder) if all(w in a["name"].lower() for w in search.lower().split())]
 
 
 @action

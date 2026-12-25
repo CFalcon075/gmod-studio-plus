@@ -517,7 +517,7 @@ end
 
     def test_code_that_repeats_one_thing(self):
         """Somebody who wants to keep a program busy writes such files. Twice as much code may take twice as long, but not four times."""
-        for piece, times in (("[", 200_000), ("--[[\n", 100_000), ('\\"', 100_000), ("f( ", 50_000), ("function ", 50_000), ("a, ", 50_000), ("F%d() ", 50_000), ("x:F%d() ", 50_000),
+        for piece, times in (("[", 200_000), ("--[[\n", 100_000), ('\\"', 100_000), ("f( ", 50_000), ("function ", 50_000), ("a, ", 50_000), ("F%d() ", 50_000), ("x:F%d() ", 50_000), ("a b,", 50_000), ("a,b.c,", 30_000),
                              ("ent:GetColor( ", 20_000), ("timer.Simple( ", 20_000), ('AddCSLuaFile( "%d.lua" ) ', 20_000)):
             with self.subTest(piece):
                 begun = time.perf_counter()
@@ -531,7 +531,7 @@ end
 
     def files(self, **texts):
         """What does the check say about these files? The names stand without lua/ and .lua, with __ for /."""
-        p = new_project("gmod13")
+        p = self.last = new_project("gmod13")
         for name, text in texts.items():
             do("write_file", project=p, path=f"lua/{name.replace('__', '/')}.lua", text=text)
         return [(x["level"], x["file"].removeprefix("lua/"), x["line"], x["text"]) for x in do("check_addon", project=p)["problems"] if x["file"] or "functions" in x["text"]]
@@ -578,6 +578,25 @@ end
         self.assertIn("this list: :DoSuond(), :Theirsa(), ", found[0][3])
         self.assertTrue(found[0][3].endswith(":Reach() 2x"), found[0][3])
         self.assertIn('SWEP.Base = "their_base": neither in this add-on nor in the game. This add-on needs another one that has it. The same in 1 more place.', found[1][3])
+
+    def test_a_full_list_still_explains_itself(self):
+        many = "".join(f"function SWEP:Go{n}() self:Theirs{n}() end\n" for n in range(30))
+        with mock.patch.object(sys.modules["lua_reader"], "MOST_PROBLEMS", 20):
+            found = self.files(weapons__one='SWEP.Base = "their_base"\n' + many, weapons__two=f'SWEP.Base = "{"x" * 5000}"\n')
+            text = "\n".join(t for _, _, _, t in found)
+            self.assertEqual(len(found), 3)
+            self.assertIn('SWEP.Base = "their_base": neither in this add-on', text)
+            self.assertIn("20 functions are neither in the GMod 13 function list nor in this add-on. They should come from the add-on that has their_base", text)
+            self.assertLess(len(text), 2500)
+            self.assertIn("more than 20 errors or warnings", str(do("check_addon", project=self.last)["problems"]))
+
+    def test_folders_with_the_name_of_a_script(self):
+        code = "function F()\n\tNobodyKnowsThis()\nend\n"
+        for game in ("gmod13", "gmod12", "gmod10"):
+            p = new_project(game)
+            for name in ("autorun/x.lua", "weapons/x.lua", "entities/x.lua", "weapons/test_thing/x.lua"):
+                do("write_file", project=p, path=f"lua/{name}/in_it.lua", text=code)
+            self.assertEqual(sum("NobodyKnowsThis" in x["text"] for x in do("check_addon", project=p)["problems"]), 1 if game == "gmod13" else 4)
 
     def test_help(self):
         found = do("find_function", name="ent:SetHoldType", game="gmod13")["found"][0]

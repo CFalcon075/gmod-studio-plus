@@ -484,14 +484,63 @@ class Import(unittest.TestCase):
         """Nobody writes such files, except to keep a program busy."""
         p = self.bring(gma({**FILES, "lua/autorun/large.lua": b"x = 1\n" * 340_000, "materials/m.vmt": b'"a" { }'}))["project"]
         found = do("make_addon", project=p)["problems"]
-        self.assertEqual([(x["file"], x["level"], x["text"]) for x in found], [("lua/autorun/large.lua", "warning", "too large to be checked")])
+        self.assertEqual([(x["file"], x["level"], x["text"].split(".")[0]) for x in found], [("lua/autorun/large.lua", "warning", "not checked, because it has more than 2 MB")])
         with mock.patch.object(actions, "MOST_SCRIPTS", 100):
-            self.assertIn("lua/weapons/test_gun.lua", [x["file"] for x in do("check_addon", project=p)["problems"] if x["text"] == "too large to be checked"])
+            self.assertIn("lua/weapons/test_gun.lua", [x["file"] for x in do("check_addon", project=p)["problems"] if "not checked, because the check reads only" in x["text"]])
         do("change_project", project=p, game="gmod12")
         with mock.patch.object(actions, "LARGEST_MODEL", 5):
             found = {x["file"]: x["text"] for x in do("check_addon", project=p)["problems"]}
         self.assertIn("it was not checked", found["materials/m.vmt"])
         self.assertIn("it was not checked", found["materials/models/test_gun/skin one.vtf"])
+
+    def test_what_was_not_read_makes_no_errors(self):
+        """Texts that the check never reads do not count, the files that this program made come first, and nobody says that something is missing when it stands in a file that was left out."""
+        thing, sends = b'ENT.Type = "anim"\n', b'AddCSLuaFile( "cl_init.lua" )\nAddCSLuaFile( "shared.lua" )\ninclude( "shared.lua" )\n'
+        files = {"data_static/list.json": b"[" + b"1," * 5000, "data_static/list.txt": b"x" * 9000, "lua/entities/one/init.lua": sends + b"-- " + b"x" * 3000,
+                 "lua/entities/one/cl_init.lua": b'include( "shared.lua" )\n', "lua/entities/one/shared.lua": thing}
+        p = self.bring(gma(files))["project"]
+        with mock.patch.object(actions, "MOST_SCRIPTS", 4000):
+            self.assertEqual(do("check_addon", project=p)["problems"], [])
+        for game in ("gmod13", "gmod12"):
+            do("change_project", project=p, game=game)
+            with mock.patch.object(actions.store, "LARGEST_TEXT", 2000):
+                found = do("check_addon", project=p)
+            self.assertEqual((found["errors"], sum("not checked" in x["text"] for x in found["problems"])), (0, 3), found["problems"])
+        do("change_project", project=p, game="gmod13")
+        do("add_item", project=p, kind="weapon", name="Zzz")
+        with mock.patch.object(actions, "MOST_SCRIPTS", 30_000):
+            do("write_file", project=p, path="lua/autorun/a_long_one.lua", text="x = 1\n" * 4900)
+            left_out = [x["file"] for x in do("check_addon", project=p)["problems"] if "not checked" in x["text"]]
+            self.assertNotIn("weapons/zzz", str(left_out))
+            self.assertIn("lua/autorun/a_long_one.lua", left_out)
+
+    def test_many_files_that_were_not_read(self):
+        """They must not hide the rest of the list, and what this program made itself is always read."""
+        p = self.bring(gma({f"lua/autorun/s{n}.lua": b"x = 1\n" * 200 for n in range(40)}))["project"]
+        do("add_item", project=p, kind="weapon", name="Mine")
+        do("change_item", project=p, item="mine", settings={"fire_sound": "none/such.wav"})
+        for game in ("gmod13", "gmod12"):
+            do("change_project", project=p, game=game)
+            with mock.patch.object(actions, "MOST_SCRIPTS", 30_000):
+                found = do("check_addon", project=p)
+            texts = [x["text"] for x in found["problems"]]
+            self.assertEqual((found["errors"], sum("not checked, because the check reads only" in t for t in texts)), (0, 10), texts)
+            self.assertRegex(texts[10], r"^and \d+ more files were not checked")
+            self.assertIn("none/such.wav", str(texts[11:20]))
+        with mock.patch.object(actions, "MOST_SCRIPTS", 1000):
+            self.assertNotIn("info.txt", [x["file"] for x in do("check_addon", project=p)["problems"]])
+
+    def test_a_function_out_of_a_file_that_was_not_read(self):
+        """An add-on can bring its own copy of a function that the game does not have."""
+        for game, name, words in (("gmod13", "ValidEntity", "gone in GMod 13"), ("gmod12", "istable", "GMod 13 only"), ("gmod12", "_EntCreate", "this is GMod 9 code")):
+            own, use = f"function {name}( e ) return e end\n".encode(), f"{name}( 1 )\n".encode()
+            for files, errors, warnings in (({"own": own, "use": use}, 0, 0), ({"use": use}, 1, 0), ({"own": own + b"-- " + b"x" * 3000, "use": use}, 0, 2)):
+                p = self.bring(gma({f"lua/autorun/{n}.lua": text for n, text in files.items()}))["project"]
+                do("change_project", project=p, game=game)
+                with self.subTest(name, files=list(files)), mock.patch.object(actions.store, "LARGEST_TEXT", 2000):
+                    found = do("check_addon", project=p)
+                    self.assertEqual((found["errors"], found["warnings"]), (errors, warnings), found["problems"])
+                    self.assertEqual(words in str(found["problems"]), "use" in files and (errors or warnings) > 0)
 
     def test_two_make_the_addon_at_once(self):
         """The person at the window and the agent."""
@@ -544,6 +593,16 @@ class Import(unittest.TestCase):
             self.assertNotIn("beware", (await do("add_item", project=own, kind="weapon", name="Agent own gun")).structured_content)
             self.assertNotIn("-----", (await do("read_file", project=own, path="lua/weapons/agent_own_gun/shared.lua")).content[0].text[:300])
         talk(job)
+
+    def test_long_lists_become_short(self):
+        for rows in ([{"id": str(n)} for n in range(500)], [f"bone {n}" for n in range(500)]):
+            short = mcp_server._short(rows)
+            self.assertEqual((short[:200], len(short), type(short[-1])), (rows[:200], 201, type(rows[0])))
+            self.assertIn("300 more", str(short[-1]))
+            self.assertIs(mcp_server._short(short[:200])[-1], short[199])
+            self.assertIn("search finds the others", str(mcp_server._short(rows, True)[-1]))
+        done = mcp_server._short({"folder": "x", "written": [], "left_alone": [f"{n}.txt" for n in range(500)]})
+        self.assertEqual((len(done["left_alone"]), done["more_left_alone"]), (200, "300 more"))
 
     def test_a_long_list_of_weapons_becomes_short(self):
         things = [{"kind": "weapon", "class": f"w{i}", "name": "", "files": [f"lua/weapons/w{i}/{k}.lua" for k in range(50 if i == 3 else 2)]} for i in range(500)]

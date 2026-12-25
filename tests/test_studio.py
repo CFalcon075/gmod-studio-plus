@@ -88,6 +88,53 @@ class Projects(unittest.TestCase):
         do("undo", project=p)
         self.assertEqual(do("get_project", project=p)["items"][0]["settings"]["view_fov"], old)
 
+    def test_a_change_that_changes_nothing_is_no_step(self):
+        p = new_project()
+        do("change_item", project=p, settings={"damage": 30})
+        before = project_file(p)
+        do("change_item", project=p, settings={"damage": 30})
+        do("change_project", project=p, name=before["name"], author=before["info"]["author"])
+        self.assertEqual(project_file(p), before)
+        self.assertIn("changed damage", do("undo", project=p)["undone"])
+        self.assertNotEqual(project_file(p)["items"][0]["settings"]["damage"], 30)
+
+    def test_undo_always_takes_back_something(self):
+        p = new_project()
+        old = project_file(p)["items"][0]["settings"]
+        do("change_item", project=p, settings={"damage": 30})
+        for fov in (15, old["view_fov"]):  # somebody types 150, which is refused, and gets the old number back
+            actions.run("change_item", {"project": p, "settings": {"view_fov": fov}}, "you")
+        self.assertIn("changed damage", do("undo", project=p)["undone"])
+        self.assertEqual(project_file(p)["items"][0]["settings"], old)
+        do("undo", project=p)  # the weapon itself
+        with self.assertRaisesRegex(StudioError, "nothing to undo"):
+            do("undo", project=p)
+
+    def test_no_text_can_lock_a_project(self):
+        p = new_project()
+        before = project_file(p)
+        for what in ("name", "author", "version", "description"):
+            for text, trouble in (("x" * 5001, f"the {what} is too long"), ("\ud83d", "broken character")):
+                with self.assertRaisesRegex(StudioError, trouble):
+                    do("change_project", project=p, **{what: text})
+                if what != "version":
+                    with self.assertRaisesRegex(StudioError, trouble):
+                        do("create_project", **{"name": "A Good Name", "game": "gmod12", what: text})
+        with self.assertRaisesRegex(StudioError, "nothing was changed"), Project(p).change("a mistake of the program", "you") as d:
+            d["items"][0]["settings"]["damage"] = "much"
+        with mock.patch("studio.project.LARGEST", 50_500), self.assertRaisesRegex(StudioError, "too many parts"):
+            do("add_part", project=p, type="sprite", where="view", name="One more")
+        self.assertEqual(project_file(p), before)
+        self.assertFalse([x for x in do("list_projects") if "good" in str(x).lower()])
+        do("change_project", project=p, description="word " * 1000)
+        self.assertEqual(len(do("get_project", project=p)["info"]["description"]), 4999)
+        # An older version of this program stored longer ones and could not open the project again.
+        file = HOME / "projects" / p / "project.json"
+        file.write_text(json.dumps({**before, "info": {**before["info"], "description": "word " * 2000}}), encoding="utf-8")
+        self.assertEqual(do("get_project", project=p)["info"]["description"], ("word " * 1000).strip())
+        with mock.patch("studio.project.LARGEST", 50_500):  # smaller is always possible
+            do("remove_item", project=p, item="test_thing")
+
     def test_a_failed_change_leaves_nothing_behind(self):
         p = new_project()
         before = project_file(p)
@@ -99,8 +146,10 @@ class Projects(unittest.TestCase):
         p = new_project()
         do("add_part", project=p, type="text", where="world", name="A", settings={"pos": [0, 0, 0]})
         do("add_part", project=p, type="text", where="world", name="B", settings={"rel": "A"})
-        with self.assertRaises(StudioError):
+        with self.assertRaisesRegex(StudioError, "'A' cannot follow 'B', because 'B' already follows 'A'"):
             do("change_part", project=p, where="world", name="A", settings={"rel": "B"})
+        with self.assertRaisesRegex(StudioError, "'A' cannot follow itself"):
+            do("change_part", project=p, where="world", name="A", settings={"rel": "A"})
         do("change_part", project=p, where="world", name="A", new_name="Base")
         parts = do("get_project", project=p)["items"][0]["parts"]["world"]
         self.assertEqual({x["name"]: x["settings"]["rel"] for x in parts}, {"Base": "", "B": "Base"})
@@ -261,6 +310,14 @@ class WindowServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("Access-Control-Allow-Origin", headers)
         self.assertNotIn(self.server.secret, self.ask("GET", "/", secret=False)[2].decode())
+
+    def test_who_is_refused_can_read_why(self):
+        call = {"action": "list_projects", "arguments": {}, "more": "x" * 4_000_000}
+        for _ in range(5):
+            self.assertEqual(self.ask("POST", "/api/call", call, "wrong")[0], 403)
+        call["more"] *= 2
+        status, _, data = self.ask("POST", "/api/call", call)
+        self.assertEqual((status, json.loads(data)["error"]), (413, "this request is too large"))
 
     def test_only_the_window_files_are_served(self):
         for path in ("/../server.py", "/..%2fserver.py", "/vendor/../../config.py", "/C:/Windows/win.ini", "//server.py", "/vendor/three/LICENSE"):

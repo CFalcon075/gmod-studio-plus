@@ -61,12 +61,15 @@ def _marked(result):
     return STRANGERS.format(mark=secrets.token_hex(8), text=_text(result))
 
 
-def _short(result):
+def _short(result, has_search=False):
     """An imported add-on can have thousands of files. An agent has to read all that it gets, so it gets the scripts first and the number of the rest."""
+    if isinstance(result, list) and len(result) > MOST:
+        more = f"{len(result) - MOST} more. This answer holds only the first {MOST}{', search finds the others' if has_search else ''}"
+        return [*result[:MOST], more if isinstance(result[0], str) else {"more": more}]
     for thing in result.get("things", ()) if isinstance(result, dict) else ():
         if len(thing["files"]) > 20:
             thing |= {"files": thing["files"][:20], "more_files": f"{len(thing['files']) - 20} more"}
-    for key in ("files", "things", "problems", "written", "removed", "changed") if isinstance(result, dict) and ("project" in result or "folder" in result or "problems" in result) else ():
+    for key in ("files", "things", "problems", "written", "removed", "left_alone", "changed") if isinstance(result, dict) and ("project" in result or "folder" in result or "problems" in result) else ():
         found = result.get(key)
         if isinstance(found, list) and len(found) > MOST:
             result[key] = sorted(found, key=lambda f: isinstance(f, str) and not f.endswith(".lua"))[:MOST]
@@ -81,7 +84,7 @@ def _tool(function):
     @functools.wraps(function)
     def call(**arguments):
         try:
-            result = _short(actions.run(function.__name__, arguments, "agent"))
+            result = _short(actions.run(function.__name__, arguments, "agent"), "search" in signature.parameters)
         except StudioError as e:
             raise ToolError(f"{e}\n{IN_ERRORS}" if outside(arguments) else str(e)) from e
         if strange:

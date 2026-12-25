@@ -1,5 +1,6 @@
 """Project folders from strangers, damaged files and crashes: nothing outside may ever be touched, and nobody may get stuck."""
 
+import io
 import json
 import os
 import random
@@ -161,13 +162,15 @@ class ForeignProject(unittest.TestCase):
         (folder / "lua/autorun").mkdir()
         (folder / "lua/autorun/left_behind.lua").write_text("-- a stranger wrote this")
         folder.with_name(folder.name + ".bat").write_text("@exit")
+        do("write_file", project=self.project, path="lua/autorun/x.lua", text="NobodyKnowsThis()")
         again = do("make_addon", project=self.project)
+        self.assertEqual(["not from this program" in p["text"] for p in again["problems"]][:3], [True, True, False])  # in front, where nothing can hide them
         named = [p["text"] for p in again["problems"] if "not from this program" in p["text"]]
         self.assertEqual(len(named), 2)
         self.assertIn(f"{self.project}/lua/autorun/left_behind.lua", str(named))
         self.assertIn(f"{self.project}.bat", str(named))
-        self.assertEqual(again["warnings"], done["warnings"] + 2)
-        self.assertEqual(again["files"], done["files"])
+        self.assertEqual(again["warnings"], done["warnings"] + 3)
+        self.assertEqual(again["files"], sorted([*done["files"], "lua/autorun/x.lua"]))
         self.assertTrue((folder / "lua/autorun/left_behind.lua").is_file())  # it may be somebody's own work
 
     def test_one_bad_project_does_not_hide_the_others(self):
@@ -228,6 +231,10 @@ class ForeignProject(unittest.TestCase):
             self.assertIn("nobody has chosen", do("get_project", project=self.project)["target"]["problem"])
             with self.assertRaisesRegex(StudioError, "Choose the game again"):
                 do("put_into_game", project=self.project, user_agreed=True)
+        for wrong in ({"build": -9, "builds": []}, {"build": None, "builds": [139, -9]}):  # for the checker that would be GMod 9
+            self.forge(lambda d: d["target"].update(wrong))
+            with self.assertRaisesRegex(StudioError, "no such build"):
+                do("check_addon", project=self.project)
 
     def test_network_addresses_are_refused_in_every_spelling(self):
         settings = (config.HOME / "settings.json").read_bytes() if (config.HOME / "settings.json").is_file() else None
@@ -427,21 +434,28 @@ class StoppedInTheMiddle(unittest.TestCase):
     def run_with_a_stop(self, game, at, error, job):
         """Runs the job and lets the change with this number go wrong. Returns False if there were not that many."""
         folder, count = str(game), 0
-        real = {(owner, name): getattr(owner, name) for owner, name in ((os, "mkdir"), (os, "rmdir"), (os, "unlink"), (os, "replace"), (Path, "write_bytes"))}
+        real = {name: getattr(os, name) for name in ("mkdir", "rmdir", "unlink", "replace")}
 
-        def watch(owner, name):
+        def is_next(path):
+            nonlocal count
+            count += str(path).startswith(folder) or "installed.json" in str(path)
+            return count == at and (str(path).startswith(folder) or "installed.json" in str(path))
+
+        def watch(name):
             def call(*args, **more):
-                nonlocal count
-                path = str(args[1] if name == "replace" else args[0])
-                if path.startswith(folder) or "installed.json" in path:
-                    count += 1
-                    if count == at:
-                        if name == "write_bytes":
-                            real[owner, name](args[0], args[1][:len(args[1]) // 2])
-                        raise error
-                return real[owner, name](*args, **more)
+                if is_next(args[1] if name == "replace" else args[0]):
+                    raise error
+                return real[name](*args, **more)
             return call
-        with mock.patch.multiple(os, **{n: watch(o, n) for o, n in real if o is os}), mock.patch.object(Path, "write_bytes", watch(Path, "write_bytes")):
+
+        class Half(io.FileIO):
+            def write(self, data):
+                super().write(data[:len(data) // 2])
+                raise error
+
+        def opened(path, mode="r", *args, **more):
+            return Half(path, mode) if "w" in mode and is_next(path) else open(path, mode, *args, **more)
+        with mock.patch.multiple(os, **{n: watch(n) for n in real}), mock.patch.object(install, "open", opened, create=True), mock.patch.object(config, "open", opened, create=True):
             try:
                 job()
             except (OSError, Stop):
@@ -477,6 +491,140 @@ class StoppedInTheMiddle(unittest.TestCase):
                 at += 1
                 steps += 1
         return steps
+
+    def test_taken_out_at_once(self):
+        """Stopped while putting it in, and then the user wants to get rid of it."""
+        asked = 0
+        for first, mine in ((None, False), (ONE, False), (ONE, True)):
+            at = 1
+            while True:
+                game = make_game()
+                clean, folder = everything(game), game / "addons" / "studio_x"
+                if first:
+                    install.put(game, "x", first)
+                if mine:
+                    (folder / "lua/a/one.lua").write_bytes(b"mine")
+                new = {n: d for n, d in TWO.items() if not mine or n != "lua/a/one.lua"}
+                if not self.run_with_a_stop(game, at, Stop(), lambda: install.put(game, "x", new)):
+                    break
+                with self.subTest(at=at, first=bool(first), mine=mine):
+                    before = everything(game)
+                    try:
+                        install.take_out(game, "x")
+                    except StudioError as e:
+                        if "nothing to take out" not in str(e):
+                            asked += 1
+                            self.assertIn("can be only half there. Put the add-on in once more", str(e))
+                            self.assertEqual(everything(game), before)
+                        install.put(game, "x", new)
+                        install.take_out(game, "x")
+                    left = {n: v for n, v in everything(game).items() if n not in clean and not n.endswith(install.MARKER)}
+                    self.assertEqual(left, {"addons/studio_x/lua/a/one.lua": b"mine"} if mine else {})
+                    self.assertEqual({n: v for n, v in everything(game).items() if n in clean}, clean)
+                at += 1
+        self.assertGreater(asked, 5)
+
+    def test_half_a_file_and_a_changed_project(self):
+        """The half file fits to nothing any more. Then the message says what to do, and that works."""
+        game = make_game()
+        at = next(n for n in range(1, 99) if not self.run_with_a_stop(game, n, Stop(), lambda: install.put(game, "x", ONE)) or (game / "addons/studio_x/lua/a/one.lua").exists())
+        file = game / "addons/studio_x/lua/a/one.lua"
+        self.assertEqual(file.read_bytes(), b"-- o", at)
+        for job in (lambda: install.put(game, "x", {**ONE, "lua/a/one.lua": b"other"}), lambda: install.take_out(game, "x")):
+            with self.assertRaisesRegex(StudioError, "one.lua.*only half there.*delete those files there"):
+                job()
+        file.unlink()
+        install.take_out(game, "x")
+        self.assertFalse(file.parents[2].exists())
+
+    def test_after_a_power_cut(self):
+        """Windows can know how long a file is, but not what was in it. Then there are zeros."""
+        name, new = "lua/a/one.lua", TWO["lua/a/one.lua"]
+        for left, whole in ((b"", False), (bytes(len(new)), False), (new[:4] + bytes(9), True), (new[:4], True)):
+            for unfinished in (False, True):
+                game = make_game()
+                folder = game / "addons/studio_x"
+
+                def broken():
+                    install.put(game, "x", TWO)
+                    (folder / name).write_bytes(left)
+                    (folder / install.MARKER).write_bytes(bytes(100))
+                    records = install._records()
+                    records[install._key(folder)] |= {"unfinished": True} if unfinished else {}
+                    install._save(records)
+                with self.subTest(left=left, unfinished=unfinished):
+                    broken()
+                    self.assertEqual(install.put(game, "x", TWO)["written"], [name])
+                    self.assertEqual({n: d for n, d in everything(folder).items() if n != install.MARKER}, TWO)
+                    broken()
+                    if whole and unfinished:
+                        with self.assertRaisesRegex(StudioError, "only half there"):
+                            install.take_out(game, "x")
+                    else:
+                        self.assertEqual(install.take_out(game, "x")["left_alone"], [name] if whole else [])
+        for mine in (new[:4] + b"mine", bytes(5) + b"mine", new + b"mine"):
+            install.put(game, "y", TWO)
+            (game / "addons/studio_y" / name).write_bytes(mine)
+            with self.assertRaisesRegex(StudioError, "one.lua"):
+                install.put(game, "y", TWO)
+            self.assertEqual((game / "addons/studio_y" / name).read_bytes(), mine)
+            (game / "addons/studio_y" / name).unlink()
+
+    def test_the_second_try_is_still_the_first_time(self):
+        """A running game does not see a new folder, so the person has to hear that the game must be started again."""
+        for first in (None, ONE):
+            at = 1
+            while True:
+                game = make_game()
+                if first:
+                    install.put(game, "x", first)
+                if not self.run_with_a_stop(game, at, Stop(), lambda: install.put(game, "x", TWO)):
+                    break
+                with self.subTest(at=at, first=bool(first)):
+                    self.assertEqual([install.put(game, "x", TWO)["new"] for _ in range(2)], [not first, False])
+                at += 1
+            self.assertGreater(at, 5)
+
+    def test_half_a_file_that_the_project_no_longer_has(self):
+        game = make_game()
+        file = game / "addons/studio_x/lua/a/one.lua"
+        next(n for n in range(1, 99) if not self.run_with_a_stop(game, n, Stop(), lambda: install.put(game, "x", ONE)) or file.exists())
+        less = {n: d for n, d in ONE.items() if n != "lua/a/one.lua"}
+        for words in ("only half there. Delete them", "still there. Delete them"):  # the second time everything else is finished
+            done = install.put(game, "x", less)
+            self.assertEqual(done["left_alone"], ["lua/a/one.lua"])
+            self.assertIn(words, done["note"])
+        file.unlink()
+        self.assertEqual(install.put(game, "x", less)["note"], "")
+
+    def test_a_file_of_the_person_is_never_called_half(self):
+        """The add-on is taken out after a stop, and later it gets a file with the same name."""
+        tried = 0
+        for at in range(1, 99):
+            game = make_game()
+            folder = game / "addons/studio_x"
+            install.put(game, "x", ONE)
+            (folder / "lua/a/mine.lua").write_bytes(b"mine")
+            if not self.run_with_a_stop(game, at, Stop(), lambda: install.put(game, "x", TWO)):
+                break
+            tried += "unfinished" in install._records()[install._key(folder)]
+            try:
+                install.take_out(game, "x")
+            except StudioError:
+                tried -= 1
+                continue
+            with self.assertRaisesRegex(StudioError, "mine.lua") as e:
+                install.put(game, "x", {**TWO, "lua/a/mine.lua": b"other"})
+            self.assertNotIn("half", str(e.exception))
+        self.assertGreater(tried, 1)
+
+    def test_very_many_changed_files(self):
+        game, new = make_game(), {f"lua/{n:02}.lua": b"x" for n in range(15)}
+        install.put(game, "x", new)
+        for name in new:
+            (game / "addons/studio_x" / name).write_bytes(b"mine")
+        with self.assertRaisesRegex(StudioError, r"lua/00\.lua, .*lua/09\.lua and 5 more\. Nothing was changed\. Copy"):
+            install.put(game, "x", new)
 
     def test_first_time(self):
         self.assertGreater(self.check(None, lambda g: install.put(g, "x", ONE), False), 20)

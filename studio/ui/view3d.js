@@ -91,7 +91,7 @@ export class View {
     })));
     if (turn !== this.turn || this.dragging) return false;    // something newer is on its way
     this.group.clear();
-    this.group.add(...made.filter(Boolean));
+    for (const object of made) if (object) this.group.add(object);
     this.kind = scene.view;
     this.scene.fog.near = 600;
     if (scene.view === 'first') {

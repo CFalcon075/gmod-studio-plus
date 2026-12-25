@@ -19,6 +19,7 @@ from . import content as content_module
 from .fields import StudioError
 from .project import Project
 
+LARGEST = 5_000_000  # bytes in one request
 UI = Path(__file__).resolve().parent / "ui"
 KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
@@ -105,10 +106,10 @@ class Handler(BaseHTTPRequestHandler):
         self._answer(self._post)
 
     def _answer(self, function):
-        host = self.headers.get("Host", "")
-        if host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
-            return self._send(403, "text/plain", b"wrong address")  # a web page that pretends to be this computer
         try:
+            self.body = self._read()
+            if self.headers.get("Host", "") not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
+                return self._send(403, "text/plain", b"wrong address")  # a web page that pretends to be this computer
             return function()
         except StudioError as e:
             self._json({"error": str(e)}, 400)
@@ -121,6 +122,16 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # the window must show that something is wrong instead of hanging
             self.log_error("%r", e)
             self._json({"error": f"unexpected problem: {type(e).__name__}: {e}"}, 500)
+
+    def _read(self):
+        """What was sent, or None if it is too much. This comes before every answer, because an answer can get lost for somebody who is still sending."""
+        length = self.headers.get("Content-Length", "")
+        left = int(length) if length.isdecimal() else 0
+        if left <= LARGEST:
+            return self.rfile.read(left)
+        while left > 0 and (piece := self.rfile.read(min(left, LARGEST))):
+            left -= len(piece)
+        return None
 
     def _allowed(self):
         ok = secrets.compare_digest(self.headers.get("X-Studio-Secret", ""), self.server.secret)
@@ -151,10 +162,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stop":
             self._json({"result": True})
             return self.server.stop.set()
-        length = int(self.headers.get("Content-Length", 0))
-        if length > 5_000_000:
+        if self.body is None:
             return self._json({"error": "this request is too large"}, 413)
-        request = json.loads(self.rfile.read(length))
+        request = json.loads(self.body)
         self.server.busy.add(self)
         try:
             result = actions.run(request["action"], request.get("arguments", {}), "you")

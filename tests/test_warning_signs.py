@@ -213,6 +213,7 @@ class Safety(unittest.TestCase):
             (game / name).write_text("")
         self.assertIn({"name": "Radio", "folder": str(game / "addons" / "Radio")}, do("list_addons", folder=str(game)))
         self.assertNotIn("empty", [a["name"] for a in do("list_addons", folder=str(game))])
+        self.assertEqual([[a["name"] for a in do("list_addons", folder=str(game), search=words)] for words in ("IO rad", "radio tv")], [["Radio"], []])
 
 
 class Lines(unittest.TestCase):

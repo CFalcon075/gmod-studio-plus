@@ -1,5 +1,6 @@
 """Reads Lua files for the checkers: splits them into words and finds calls, arguments and strings."""
 
+import os
 import re
 from collections import namedtuple
 
@@ -120,6 +121,17 @@ class LuaFile:
         return [self.text(p[0]) for p in self.args(i)]
 
 
+def has_file(folder, path):
+    """Is this file in the add-on? A script says the path, so it can be anything. Without its first slashes, because //name/x would ask the computer
+    with that name. And not Path.is_file(), which stops with an error for some paths up to Python 3.13, for example for very long ones."""
+    return os.path.isfile(folder / path.replace("\\", "/").lstrip("/"))
+
+
+def scripts(folder, pattern="*.lua"):
+    """The Lua files in a folder. A folder can have such a name too."""
+    return sorted(p for p in folder.glob(pattern) if p.is_file())
+
+
 def calls_with_position(f, function):
     """(token index, text) for every function( "text" ) call."""
     found = []
@@ -135,12 +147,18 @@ def calls_with_string(f, function):
     return {text for _, text in calls_with_position(f, function)}
 
 
+def shorten(text, most=2000):
+    """Somebody can give a thing a name with a million letters."""
+    return text if len(text) <= most else f"{text[:most // 2]} ... {text[-most // 2:]}"
+
+
 class Report:
     """The list of problems, shared by the checkers."""
 
     def __init__(self):
         self.problems = []
         self.known = {"ERROR": set(), "WARNING": set()}
+        self.full = False
         self.needs = {}  # build -> names that need at least this build
 
     def add(self, level, file, line, message):
@@ -148,14 +166,21 @@ class Report:
             if line in file.silenced:
                 return
             file = file.name
-        problem, known = Problem(level, file, line, message), self.known[level]
-        if problem not in known and len(known) < MOST_PROBLEMS:
+        problem, known = Problem(level, file, line, shorten(message)), self.known[level]
+        if problem in known:
+            return
+        self.full = self.full or len(known) >= MOST_PROBLEMS
+        if len(known) < MOST_PROBLEMS:
             known.add(problem)
             self.problems.append(problem)
 
+    def say_if_full(self):
+        if self.full:
+            self.problems.append(Problem("WARNING", "", 0, f"There are more than {MOST_PROBLEMS} errors or warnings. The rest is not in this list."))
+
     def check_info(self, path, shown, root_key, source):
         """info.txt or ModInfo.txt. Returns the names of its keys, or None if the file is not valid."""
-        text = re.sub(r"(?m)^\s*//.*$", "", path.read_text(encoding="utf-8-sig", errors="replace"))
+        text = re.sub(r"(?m)^[ \t]*//.*$", "", path.read_text(encoding="utf-8-sig", errors="replace"))
         keys = re.findall(r'"([^"\n]*)"[ \t]+"([^"\n]*)"', text)
         if not re.match(r'\s*"?' + root_key + r'"?\s*\{.*\}\s*$', text, re.S | re.I) or text.count('"') % 2 or text.count("{") != text.count("}"):
             self.add("ERROR", shown, 0, f'Not valid. It must look like: "{root_key}" {{ "name" "My name" ... }} [{source}]')

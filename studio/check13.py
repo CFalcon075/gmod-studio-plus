@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "kit" / "tools"))
 import check_addon as kit  # noqa: E402
-from lua_reader import KEYWORDS, LuaFile, Problem, Report, calls_with_string, tokenize  # noqa: E402
+from lua_reader import KEYWORDS, LuaFile, Problem, Report, calls_with_string, scripts, shorten, tokenize  # noqa: E402
 
 GONE = {  # old name: what to write now
     "ValidEntity": "IsValid( ent )", "SinglePlayer": "game.SinglePlayer()", "MaxPlayers": "game.MaxPlayers()", "isDedicatedServer": "game.IsDedicated()",
@@ -215,7 +215,7 @@ class Checker13(Report):
         for base, places in bases.items():
             f, line, what = places[0]
             more = f" The same in {len(places) - 1} more place{'s' if len(places) > 2 else ''}." if len(places) > 1 else ""
-            self.add("WARNING", f, line, f'{what}.Base = "{base}": neither in this add-on nor in the game. This add-on needs another one that has it.{more}')
+            self.add("WARNING", f, line, f'{what}.Base = "{shorten(base, 200)}": neither in this add-on nor in the game. This add-on needs another one that has it.{more}')
         return sorted(bases)
 
     def sum_up(self, bases):
@@ -228,9 +228,10 @@ class Checker13(Report):
         self.problems = [p for p in self.problems if not p.message.endswith(UNKNOWN)]
         if bases and len(places) > 5:
             rare = sorted(places, key=lambda m: (len(places[m]), m.lower()))
-            names_ = ", ".join(m.removesuffix(UNKNOWN) + (f" {len(places[m])}x" if len(places[m]) > 1 else "") for m in rare[:80])
-            self.add("WARNING", "", 0, f"{len(places)} functions are neither in the GMod 13 function list nor in this add-on. They should come from the add-on that has {' and '.join(bases[:5])}. "
-                                       f"A typing mistake would stand at the front of this list: {names_}{f' and {len(rare) - 80} more' if len(rare) > 80 else ''}")
+            names_ = ", ".join(shorten(m.removesuffix(UNKNOWN), 80) + (f" {len(places[m])}x" if len(places[m]) > 1 else "") for m in rare[:80])
+            self.problems.append(Problem("WARNING", "", 0, f"{len(places)} functions are neither in the GMod 13 function list nor in this add-on. They should come from the add-on that has "
+                                         f"{' and '.join(shorten(b, 200) for b in bases[:5])}. A typing mistake would stand at the front of this list: {names_}"
+                                         f"{f' and {len(rare) - 80} more' if len(rare) > 80 else ''}"))
             return
         for message, found in places.items():
             self.problems.append(Problem("WARNING", found[0].file, found[0].line, message + (f" It is used in {len(found)} lines." if len(found) > 1 else "")))
@@ -245,15 +246,14 @@ class Checker13(Report):
         for wrong in ("weapons", "entities", "effects", "autorun", "stools"):
             if (root / wrong).is_dir():
                 self.add("ERROR", wrong + "/", 0, f"Must be inside the lua folder: lua/{wrong}/.")
-        for path in root.rglob("*.lua"):
-            name = path.relative_to(root).as_posix()
+        for name in files:
             if name != name.lower() or " " in name:
                 self.add("WARNING", name, 0, "Use small letters and no spaces in names. Linux servers care about it.")
         for kind in ("weapons", "entities"):
             folder = root / "lua" / kind
             for item in sorted(p for p in folder.iterdir() if p.is_dir() and p.name != "gmod_tool") if folder.is_dir() else ():
-                self.check_item(f"lua/{kind}/{item.name}", {p.name for p in item.glob("*.lua")}, files)
-            for name in sorted(f"lua/{kind}/{p.name}" for p in folder.glob("*.lua")) if kind == "entities" and folder.is_dir() else ():  # the game sends a weapon by itself
+                self.check_item(f"lua/{kind}/{item.name}", {p.name for p in scripts(item)}, files)
+            for name in sorted(f"lua/{kind}/{p.name}" for p in scripts(folder)) if kind == "entities" else ():  # the game sends a weapon by itself
                 f = files[name]
                 if any(f.text(i) == "ENT" for i in range(len(f.tokens))) and not self.only_for_the_server([f]) and not self.is_sent(f):
                     self.add("ERROR", name, 0, "Not sent to players. Write AddCSLuaFile() at the start of this file.")
@@ -302,7 +302,7 @@ class Checker13(Report):
 
 def check(folder):
     folder = Path(folder)
-    files = {p.relative_to(folder).as_posix(): Lua13(p, p.relative_to(folder).as_posix()) for p in sorted(folder.rglob("*.lua"))}
+    files = {p.relative_to(folder).as_posix(): Lua13(p, p.relative_to(folder).as_posix()) for p in scripts(folder, "**/*.lua")}
     c = Checker13()
     c.own_classes = {n.split("/")[2].removesuffix(".lua") for n in files if n.startswith(("lua/weapons/", "lua/entities/"))}
     c.collect_definitions(files.values())
@@ -310,5 +310,7 @@ def check(folder):
         c.check_lua(f)
     c.check_layout(folder, files)
     c.check_includes(folder, files)
+    c.known["WARNING"].clear()  # what comes now explains other entries, so it must not be missing in a list that is full
     c.sum_up(c.check_bases(files))
+    c.say_if_full()
     return c

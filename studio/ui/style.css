@@ -16,7 +16,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
-body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel); color: var(--text); overflow: hidden; }
+body { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--panel); color: var(--text); overflow: hidden; }
 header, footer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
 footer { padding: 5px 10px; color: var(--quiet); }
 .space { flex: 1; }
@@ -36,6 +36,7 @@ input[type=range] { accent-color: var(--gold); padding: 0; border: 0; background
 input[type=color] { padding: 1px; width: 44px; height: 28px; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 header button { flex: none; white-space: nowrap; }
+header .right { display: flex; gap: 8px; margin-left: auto; }
 .open, .file { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 #projects { width: 240px; }
 #installed { flex: 0 1 auto; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
@@ -43,7 +44,7 @@ header button { flex: none; white-space: nowrap; }
 .switch button + button { margin-left: -1px; }
 
 main { display: grid; grid-template-columns: 220px minmax(0, 1fr) 320px; gap: 10px; padding: 0 10px; min-height: 0; }
-nav, aside { overflow: auto; min-height: 0; background: var(--field); border: 1px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); padding: 6px; }
+nav, aside { overflow: auto; overflow-wrap: anywhere; min-height: 0; background: var(--field); border: 1px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); padding: 6px; }
 #middle { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 
 /* left list */
@@ -79,6 +80,7 @@ nav .add button { flex: 1; padding: 3px 0; white-space: nowrap; }
 .file { flex: 1; }
 #files { flex: 1 1 0; min-width: 0; max-width: 460px; }
 @media (max-width: 1200px) {
+  header { flex-wrap: wrap; }
   .code-bar { flex-wrap: wrap; }
   .file { flex: 1 0 100%; }
   #files { max-width: none; }
@@ -175,6 +177,5 @@ summary { cursor: pointer; margin-top: 16px; color: var(--quiet); }
 #toast.problem { border-color: #ff7d5c; }
 @media (max-width: 960px) {
   main { grid-template-columns: 196px minmax(0, 1fr) 250px; gap: 6px; }
-  header { flex-wrap: wrap; }
   .picker, .book { grid-template-columns: 1fr; }
 }

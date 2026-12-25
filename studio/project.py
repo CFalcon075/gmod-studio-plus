@@ -25,6 +25,7 @@ from .look import OWN_WEAPON
 FORMAT = 1
 KEEP_HISTORY = 100
 LARGEST = 5_000_000  # bytes of a project.json
+LONGEST = 5000  # letters of a text about the add-on
 MOST_ITEMS, MOST_PARTS = 100, 500  # weapons and entities in an add-on, parts in one place
 TEXT_FILES = (".lua", ".txt", ".vmt")
 OTHER_FILES = (".mdl", ".vvd", ".vtx", ".phy", ".ani", ".vtf", ".wav", ".mp3", ".pcf")
@@ -121,15 +122,15 @@ def real_path(root, name):
     return path
 
 
-def _clean(data, name):
+def _clean(data, trouble):
     """The content of project.json. The file may come from a stranger, so every value is checked as if somebody had just typed it in."""
     try:
         if data["format"] != FORMAT:
             raise StudioError("it was made by a different version of this program")
         if not isinstance(data["game"], str) or data["game"] not in fields.GAMES:
             raise StudioError("it is for an unknown game")
-        info = {k: _text(data["info"][k]) for k in ("author", "version", "description")}
-        out = {"format": FORMAT, "revision": int(data["revision"]), "name": _text(data["name"]), "game": data["game"], "info": info, "items": []}
+        out = {"format": FORMAT, "revision": int(data["revision"]), "name": _text(data["name"][:LONGEST]), "game": data["game"],  # older versions of this program stored longer texts
+               "info": {k: _text(data["info"][k][:LONGEST]) for k in ("author", "version", "description")}, "items": []}
         for item in data["items"]:
             table = fields.ITEMS[item["kind"]]
             new = {"kind": item["kind"], "class": check_class(out, item["class"]), "settings": _settings(table, item["settings"]),
@@ -142,6 +143,8 @@ def _clean(data, name):
             out["items"].append(new)
         if (target := data.get("target")) is not None:
             build = target["build"]
+            if min(int(b) for b in (*target["builds"], build or 0)) < 0:  # -9 is GMod 9 for the checker, and that one does not belong here
+                raise StudioError("there is no such build of the game")
             out["target"] = {"folder": _text(target["folder"]), "build": None if build is None else int(build), "builds": [int(b) for b in target["builds"]],
                              "version": _text(target["version"]), "sure": _text(target["sure"])}
         if (old := data.get("imported")) is not None:
@@ -154,17 +157,25 @@ def _clean(data, name):
                 raise StudioError("the time of the last change is not a number")
         return out
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as e:
-        raise StudioError(f"the project {name} cannot be used, its project.json is damaged: {e if isinstance(e, StudioError) else type(e).__name__ + ' ' + str(e)}") from None
+        raise StudioError(f"{trouble}: {e if isinstance(e, StudioError) else type(e).__name__ + ' ' + str(e)}") from None
 
 
 def _settings(table, values):
     return {**fields.defaults(table), **{k: fields.check(table, k, v) for k, v in values.items()}}
 
 
-def _text(value):
-    if not isinstance(value, str) or len(value) > 5000:
+def _text(value, what="a text"):
+    if not isinstance(value, str):
         raise StudioError(f"this should be a text: {str(value)[:60]!r}")
-    return fields.whole(" ".join(value.split()), "a text")
+    value = fields.whole(" ".join(value.split()), what)
+    if len(value) > LONGEST:
+        raise StudioError(f"{what} is too long, at most {LONGEST} characters are possible")
+    return value
+
+
+def details(values):
+    """The name of an add-on and what else is written about it, checked and as it is stored."""
+    return {k: _text(v, f"the {k}") for k, v in values.items()}
 
 
 def names():
@@ -195,7 +206,7 @@ class Project:
             data = json.loads(config.read(file))
         except (ValueError, RecursionError) as e:
             raise StudioError(f"the project {self.name} cannot be used, its project.json is damaged: {e}") from None
-        return _clean(data, self.name)
+        return _clean(data, f"the project {self.name} cannot be used, its project.json is damaged")
 
     # ---- changing
 
@@ -211,6 +222,7 @@ class Project:
             self._entry = self.folder / "history" / f"{number:06d}"
             try:
                 yield self.data
+                self._check(before)
             except BaseException:
                 self._put_back()
                 shutil.rmtree(self._entry, ignore_errors=True)
@@ -218,7 +230,19 @@ class Project:
                 raise
             self._save(by, before)
 
+    def _check(self, before):
+        """What this program could not read again is never written, because then not even Undo would help."""
+        now = json.dumps(self.data, ensure_ascii=False)
+        _clean(json.loads(now), "nothing was changed")
+        if len(now) > len(before) and len(self._json()) > LARGEST - 50_000:  # some room for the last change
+            raise StudioError("nothing was changed: this add-on has too many parts already. Put some of its weapons into an add-on of their own")
+
+    def _json(self):
+        return (json.dumps(self.data, indent=1, ensure_ascii=False) + "\n").encode()
+
     def _save(self, by, before):
+        if not self._backups and json.dumps(self.data, ensure_ascii=False) == before:
+            return  # everything is as it was, so there is nothing to undo
         self.data["revision"] = json.loads(before)["revision"] + 1
         entry = {"label": self.label, "by": by, "time": time.time(), "files": self._backups, "project": json.loads(before)}
         older = max((self.folder / "history").glob("*/entry.json"), default=None)
@@ -229,29 +253,32 @@ class Project:
         self._entry.mkdir(parents=True, exist_ok=True)
         write(self._entry / "entry.json", json.dumps(entry, ensure_ascii=False).encode())
         self.data["last_change"] = {"label": self.label, "by": by, "time": entry["time"]}
-        write(self.folder / "project.json", (json.dumps(self.data, indent=1, ensure_ascii=False) + "\n").encode())
+        write(self.folder / "project.json", self._json())
         for old in sorted((self.folder / "history").iterdir())[:-KEEP_HISTORY]:
             shutil.rmtree(old, ignore_errors=True)
 
     def undo(self, by):
         """Take back the newest change. Returns its label."""
         with lock(self.folder / ".lock"):
-            entries = sorted((self.folder / "history").glob("*/entry.json"))
-            if not entries:
-                raise StudioError("there is nothing to undo")
             current = self._read()
-            try:
-                entry = json.loads(entries[-1].read_text(encoding="utf-8"))
-                self._entry, self._backups = entries[-1].parent, entry["files"]
-                before = _clean(entry["project"], self.name)
-                entry["label"] = _text(entry["label"])
-                self._put_back()
-            except (KeyError, TypeError, AttributeError, ValueError, RecursionError, FileNotFoundError) as e:
-                raise StudioError(f"this step cannot be undone, {entries[-1]} is damaged: {e}") from None
+            for file in sorted((self.folder / "history").glob("*/entry.json"), reverse=True):
+                try:
+                    entry = json.loads(file.read_text(encoding="utf-8"))
+                    self._entry, self._backups = file.parent, entry["files"]
+                    before = _clean(entry["project"], "the older state")
+                    entry["label"] = _text(entry["label"])
+                    if self._backups or {**before, "revision": 0, "last_change": None} != {**current, "revision": 0, "last_change": None}:
+                        self._put_back()
+                        break
+                except (KeyError, TypeError, AttributeError, ValueError, RecursionError, FileNotFoundError) as e:
+                    raise StudioError(f"this step cannot be undone, {file} is damaged: {e}") from None
+                shutil.rmtree(self._entry)  # changed and changed back in one step: nobody would see anything happen
+            else:
+                raise StudioError("there is nothing to undo")
             self.data = before
             self.data["revision"] = current["revision"] + 1
             self.data["last_change"] = {"label": f"undo: {entry['label']}", "by": by, "time": time.time()}
-            write(self.folder / "project.json", (json.dumps(self.data, indent=1, ensure_ascii=False) + "\n").encode())
+            write(self.folder / "project.json", self._json())
             shutil.rmtree(self._entry)
             return entry["label"]
 
@@ -393,7 +420,8 @@ def check_rel(item, place, part):
         if current not in parts:
             raise StudioError(f"rel: there is no part {current!r} in {place}")
         if current in seen:
-            raise StudioError(f"rel: {part['name']!r} and {current!r} would follow each other in a circle")
+            first = part["settings"]["rel"]
+            raise StudioError(f"rel: {part['name']!r} cannot follow itself" if first == part["name"] else f"rel: {part['name']!r} cannot follow {first!r}, because {first!r} already follows {part['name']!r}")
         seen.add(current)
         current = parts[current]["settings"]["rel"]
 
@@ -423,7 +451,7 @@ def create(name, game, info, target=None, folder="", fill=None):
     try:
         (path / "source").mkdir()
         (path / "history").mkdir()
-        data = {"format": FORMAT, "revision": 1, "name": " ".join(name.split()), "game": game, "info": info, "items": []}
+        data = {"format": FORMAT, "revision": 1, **details({"name": name}), "game": game, "info": details(info), "items": []}
         if target:
             data["target"] = target
         if fill:

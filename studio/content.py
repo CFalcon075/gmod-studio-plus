@@ -132,7 +132,7 @@ class Source:
             file = file / part
             if self.is_project and is_link(file):
                 return None
-        return file if file.is_file() else None
+        return file if os.path.isfile(file) else None  # Path.is_file() stops with an error for a very long name up to Python 3.13
 
     def names(self, start, endings):
         for archive in self.archives:

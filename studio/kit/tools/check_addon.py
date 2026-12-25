@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keep this folder tidy
 from gmod9_checker import Gmod9Checker, is_mod_folder, load_names  # noqa: E402
-from lua_reader import KEYWORDS, LuaFile, Report, calls_with_position, calls_with_string  # noqa: E402
+from lua_reader import KEYWORDS, MOST_PROBLEMS, LuaFile, Report, calls_with_position, calls_with_string, has_file, scripts  # noqa: E402
 
 DATA = Path(__file__).resolve().parent / "data"
 LAST_BUILD = {"10": 32, "11": 82, "12": 142}  # last build of each version, from the archive.flatgrass.net timeline
@@ -62,6 +62,7 @@ class Checker(Report):
                 self.gmod9_fixes.setdefault(name, new)
         self.old_methods = {m for names in self.names["methods"].values() for m in names}
         self.old_hooks = {h for names in self.names["hooks"].values() for h in names}
+        self.weapon_hooks = set(self.names["hooks"]["SWEP"])
         # A method name only counts as "new since vN" when every class that has it says so.
         since = self.names["since"]["methods"]
         self.method_since = {}
@@ -167,8 +168,10 @@ class Checker(Report):
     @staticmethod
     def is_assigned(f, i):
         """True for a and b in 'a = 1' and in 'a, b = 1, 2'."""
+        if f.text(i + 1) != ",":
+            return f.text(i + 1) == "=" and f.text(i + 2) != "="
         first, end = f.assigned
-        if not first < i < end or f.text(i + 1) != ",":
+        if not first < i < end:
             first, end = i, i + 1
             while f.text(end) == ",":
                 end += 1
@@ -377,7 +380,7 @@ class Checker(Report):
                 if t == "SetColor" and len(args) == 1 and self.target < 139:
                     entity_like = receiver in ("self", "ent", "entity", "prop", "weapon", "owner", "ply", "pl", "player", "vehicle", "ragdoll")
                     message = "SetColor with one colour table: the game's own files know it on v139, nobody knows since when. ent:SetColor( r, g, b, a ) works on every build. [GAME v139]"
-                    if receiver not in effect_vars | panel_vars:  # menu panels do take a colour table
+                    if receiver not in effect_vars and receiver not in panel_vars:  # menu panels do take a colour table
                         (error if entity_like and self.target < 92 else warn)(i, message)  # some Toybox scripts do it, and Toybox came with v92
                 elif t == "GetColor" and not args and owner:
                     if f.text(i + 3) == "." and f.text(i + 4) in ("r", "g", "b", "a"):
@@ -398,7 +401,7 @@ class Checker(Report):
                         error(i, f"self:{t}: before v15 'self' is a plain table in entity scripts. Use self.Entity:{t}. [CL v15]")
                     else:
                         self.needs.setdefault(15, set()).add("self:<entity function>")
-                elif owner == "self" and in_weapon and self.target < 15 and t not in self.defined_methods | set(self.names["hooks"]["SWEP"]):
+                elif owner == "self" and in_weapon and self.target < 15 and t not in self.defined_methods and t not in self.weapon_hooks:
                     if t in self.names["methods"]["Entity"] or t in self.names["methods"]["Weapon"] and t != "SetWeaponHoldType":
                         error(i, f"self:{t}: before v15 'self' is a plain table. Use self.Weapon:{t}. [CL v15, EX10]")
                 continue
@@ -520,7 +523,7 @@ class Checker(Report):
         """Weapon, entity and effect folders."""
         if not folder.is_dir():
             return
-        for single in sorted(folder.glob("*.lua")):
+        for single in scripts(folder):
             if kind == "SWEP":
                 self.add("WARNING", f"{shown}/{single.name}", 0, f"Safer as a folder: {shown}/{single.stem}/shared.lua. Loading single weapon files is not confirmed for GMod 10-12. [unverified]")
             else:
@@ -528,7 +531,7 @@ class Checker(Report):
                 self.add("ERROR", f"{shown}/{single.name}", 0, f"Must be a folder in GMod 10-12: {shown}/{single.stem}/ with {wanted}. [W]")
         for item in sorted(p for p in folder.iterdir() if p.is_dir() and p.name != "gmod_tool"):
             here = f"{shown}/{item.name}"
-            has = {p.name for p in item.glob("*.lua")}
+            has = {p.name for p in scripts(item)}
             if kind == "EFFECT":
                 if "init.lua" not in has:
                     self.add("ERROR", f"{here}/init.lua", 0, "Missing. An effect folder needs init.lua. [W]")
@@ -593,7 +596,7 @@ class Checker(Report):
             for call in ("include", "AddCSLuaFile"):
                 for i, text in calls_with_position(f, call):
                     text = text.replace("\\", "/").lstrip("/")
-                    if not any((base / text).is_file() for base in (here, root / "lua", root)):
+                    if not any(has_file(base, text) for base in (here, root / "lua", root)):
                         level = "ERROR" if "/" not in text or text.startswith("lua/") else "WARNING"
                         self.add(level, f, f.tokens[i].line, f'{call}( "{text}" ): no such file in this add-on. The path starts at this file\'s folder or at lua/.')
             if name.startswith("lua/autorun/client/") or name.startswith("lua/autorun/cl_"):
@@ -629,11 +632,12 @@ def check(path, target):
     if path.is_file():
         files = {path.name: LuaFile(path, path.name)}
     else:
-        files = {p.relative_to(path).as_posix(): LuaFile(p, p.relative_to(path).as_posix()) for p in sorted(path.rglob("*.lua"))}
+        files = {p.relative_to(path).as_posix(): LuaFile(p, p.relative_to(path).as_posix()) for p in scripts(path, "**/*.lua")}
     if target == GMOD9:
         checker = Gmod9Checker()
         checker.run(path, files)
         checker.problems.sort(key=lambda p: (p.file, p.line, p.level))
+        checker.say_if_full()
         return checker
     checker = Checker(target)
     checker.collect_definitions(files.values())
@@ -649,6 +653,7 @@ def check(path, target):
     errors = {(p.file, p.line) for p in checker.problems if p.level == "ERROR"}
     checker.problems = [p for p in checker.problems if not ("not in the GMod 10-12 function list" in p.message and (p.file, p.line) in errors)]
     checker.problems.sort(key=lambda p: (p.file, p.line, p.level))
+    checker.say_if_full()
     return checker
 
 

@@ -6,9 +6,10 @@ and entities are numbers. So it has its own checker and its own list, data/gmod9
 
 import json
 import re
+from bisect import bisect_left
 from pathlib import Path
 
-from lua_reader import KEYWORDS, Report, calls_with_position
+from lua_reader import KEYWORDS, Report, calls_with_position, has_file, scripts
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -211,7 +212,7 @@ class Gmod9Checker(Report):
     def check_library(self, f, i):
         library, name, line = f.text(i), f.text(i + 2), f.tokens[i].line
         full = f"{library}.{name}"
-        if name in self.defined_members and library in self.defined | set(LUA50) and full not in LUA50_INSTEAD:
+        if name in self.defined_members and (library in self.defined or library in LUA50) and full not in LUA50_INSTEAD:
             return
         if library in ("os", "io") and library not in self.defined:
             self.add("ERROR", f, line, f"{full}: GMod 9.0.2 removed the {library} library. {'For files use _file.Read, _file.Write and so on.' if library == 'io' else 'For time use _CurTime().'} [G9WIKI]")
@@ -267,6 +268,7 @@ class Gmod9Checker(Report):
     def check_calls(self, f):
         """Calls that are spelled right but do something else than expected."""
         precached = any(f.text(i) == "_EntPrecacheModel" for i in range(len(f.tokens)))
+        returns = [i for i in range(len(f.tokens)) if f.text(i) == "return" and f.text(i + 1) not in ("end", ";", "else", "elseif")]  # those with a value
         for i in range(len(f.tokens)):
             name, line = f.text(i), f.tokens[i].line
             if f.text(i + 1) != "(" or f.text(i - 1) == "function":
@@ -274,7 +276,7 @@ class Gmod9Checker(Report):
             args = f.args(i + 1)
             first = f.string(args[0][0]) if args and len(args[0]) == 1 else None
             if name == "HookEvent" and first is not None:
-                self.check_hook(f, line, first, args)
+                self.check_hook(f, line, first, args, returns)
             elif name == "_PlayerInfo" and len(args) == 2 and len(args[1]) == 1:
                 request = f.string(args[1][0])
                 if request is not None and request not in PLAYER_INFO:
@@ -286,7 +288,7 @@ class Gmod9Checker(Report):
             elif name == "AddTimer" and len(args) > 2 and f.text(args[2][-1]) == ")" and f.text(args[2][0]) != "function":
                 self.add("WARNING", f, line, "AddTimer: the third value looks like a call, which runs at once. Pass the function without (), and its values after it.")
 
-    def check_hook(self, f, line, event, args):
+    def check_hook(self, f, line, event, args, returns):
         if event not in self.names["events"]:
             right = {e.lower(): e for e in self.names["events"]}.get(event.lower())
             if right:
@@ -294,8 +296,7 @@ class Gmod9Checker(Report):
             else:
                 self.add("WARNING", f, line, f'HookEvent "{event}": not in the GMod 9 event list. [G9LUA]')
         elif event in self.names["returns"] and len(args) > 1 and f.text(args[1][0]) == "function":
-            body = args[1]
-            if any(f.text(j) == "return" and f.text(j + 1) not in ("end", ";", "else", "elseif") for j in body):
+            if bisect_left(returns, args[1].start) < bisect_left(returns, args[1].stop):
                 self.add("WARNING", f, line, f"HookEvent ignores what your function returns. To decide something, replace the event itself: function {event}( {self.names['events'][event]} ) ... return ... end [G9LUA]")
 
     def check_weapon(self, f):
@@ -336,7 +337,7 @@ class Gmod9Checker(Report):
         }.items():
             if (lua / name).is_dir():
                 self.add("ERROR", f"lua/{name}/", 0, f"This folder is for GMod 10 and later. {text}. [G9WIKI]")
-        for path in sorted(lua.rglob("*.lua")) if lua.is_dir() else []:
+        for path in scripts(lua, "**/*.lua"):
             self.check_place(path.relative_to(root).as_posix())
         for name, f in files.items():
             for function in ("_OpenScript", "_PlayerGiveSWEP"):
@@ -364,10 +365,10 @@ class Gmod9Checker(Report):
             (i, f.string(a[1][0])) for i in range(len(f.tokens)) if f.text(i) == function
             for a in [f.args(i + 1)] if len(a) == 2 and len(a[1]) == 1 and f.string(a[1][0]) is not None]
         for i, text in found:
-            path = text.replace("\\", "/")
+            path = text.replace("\\", "/").lstrip("/")
             if path.lower().startswith("lua/"):
                 self.add("ERROR", f, f.tokens[i].line, f'{function}: the path starts below lua/, so write "{path[4:]}". [G9LUA]')
-            elif function == "_PlayerGiveSWEP" and any((root / "lua" / start / (path + ".lua")).is_file() for start in ("", "weapons")):
+            elif function == "_PlayerGiveSWEP" and any(has_file(root / "lua" / start, path + ".lua") for start in ("", "weapons")):
                 continue  # the short form "my_pack/weapon_x", which real gamemodes use too
-            elif not (root / "lua" / path).is_file() and not re.match(r"includes/|gamemodes/default/", path):
+            elif not has_file(root / "lua", path) and not re.match(r"includes/|gamemodes/default/", path):
                 self.add("WARNING", f, f.tokens[i].line, f'{function}: "{path}" is not in this add-on.')
